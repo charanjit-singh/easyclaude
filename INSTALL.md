@@ -1,7 +1,7 @@
 # Installing EasyClaude with Claude Code
 
 These steps are written for Claude Code to follow. If you're a person, the
-[README](README.md#install) is quicker, or paste this into Claude Code:
+[README](README.md#install-options) is quicker, or paste this into Claude Code:
 
 > Install EasyClaude on this Mac by following https://github.com/charanjit-singh/easyclaude/blob/main/INSTALL.md
 
