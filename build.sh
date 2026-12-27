@@ -41,7 +41,7 @@ P
 
 if [[ ${1:-} == --release ]]; then
   codesign --force --options runtime --timestamp --sign "${SIGN_ID:-Developer ID Application}" $APP
-  ZIP=dist/EasyClaude-$VERSION.zip
+  ZIP=dist/EasyClaude.zip   # no version, so the "latest" download link never changes
   rm -f $ZIP
   ditto -c -k --keepParent $APP $ZIP
   # One-time setup: xcrun notarytool store-credentials easyclaude

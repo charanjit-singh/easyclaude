@@ -14,7 +14,7 @@ A small native Mac app: every agent in a sidebar, the real Claude Code in the ma
 ![Apple silicon and Intel](https://img.shields.io/badge/Apple%20silicon%20%2B%20Intel-universal-555)
 ![MIT](https://img.shields.io/badge/license-MIT-3b82f6)
 
-**[Download](https://github.com/charanjit-singh/easyclaude/releases/latest)** · **[Install](#install)** · **[Shortcuts](#shortcuts)** · **[How it works](#how-it-works)**
+**[Download](https://github.com/charanjit-singh/easyclaude/releases/latest/download/EasyClaude.zip)** · **[Install](#install)** · **[Shortcuts](#shortcuts)** · **[How it works](#how-it-works)**
 
 <br>
 
@@ -64,9 +64,31 @@ No Touch Bar? The sidebar, shortcuts and Dock badge work on any Mac.
 
 ## Install
 
-You need macOS 13 or later and [Claude Code](https://code.claude.com/docs) with the `claude agents` command.
+You need macOS 13 or later and [Claude Code](https://code.claude.com/docs). To check that yours is recent enough, run
+`claude agents --json`. If it doesn't print a list, run `claude update`.
 
-**Build it yourself** (needs Xcode):
+### Let Claude Code install it
+
+Paste this into Claude Code:
+
+```text
+Install EasyClaude on this Mac by following https://github.com/charanjit-singh/easyclaude/blob/main/INSTALL.md
+```
+
+It checks your Mac, downloads the app, verifies Apple's notarization, installs it and opens it.
+
+### Download it yourself
+
+1. Download **[EasyClaude.zip](https://github.com/charanjit-singh/easyclaude/releases/latest/download/EasyClaude.zip)** and double-click it to unzip.
+2. Drag **EasyClaude** into your **Applications** folder.
+3. Open it, and click **Open** if macOS asks whether you're sure.
+4. If Claude asks whether you trust the folder, that's Claude Code's usual question. Choose **Yes** to see your agents.
+
+To update, download it again and replace the old app.
+
+### Build from source
+
+Needs Xcode. This installs to `~/Applications`:
 
 ```sh
 git clone https://github.com/charanjit-singh/easyclaude.git
@@ -74,10 +96,6 @@ cd easyclaude
 ./build.sh
 open ~/Applications/EasyClaude.app
 ```
-
-**Or download** the zip from [Releases](https://github.com/charanjit-singh/easyclaude/releases/latest) and move the app to Applications.
-The download is signed but not yet notarized by Apple, so macOS blocks it the first time. To allow it, go to
-**System Settings > Privacy & Security** and click **Open Anyway**.
 
 ## Shortcuts
 
