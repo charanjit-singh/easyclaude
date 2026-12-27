@@ -4,7 +4,7 @@
 #   ./build.sh --release  build a universal, Developer ID signed zip in dist/
 set -euo pipefail
 cd "${0:A:h}"
-VERSION=1.0.0
+VERSION=1.1.0
 APP=dist/EasyClaude.app
 
 rm -rf $APP
@@ -22,6 +22,7 @@ else
   cp "$(swift build -c release --show-bin-path)/EasyClaude" $APP/Contents/MacOS/
 fi
 cp AppIcon.icns LICENSE THIRD_PARTY_LICENSES $APP/Contents/Resources/
+cp -R extensions $APP/Contents/Resources/
 cat > $APP/Contents/Info.plist <<P
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

@@ -1,0 +1,10 @@
+#!/bin/bash
+# Invented numbers for screenshots.
+[[ $1 == action ]] && exit
+cat <<'J'
+{"touchBar":"5h 42%  7d 71%","items":[
+ {"type":"meter","label":"5 hours","value":42,"detail":"2h 10m"},
+ {"type":"meter","label":"Week","value":71,"detail":"3d 4h"},
+ {"type":"menu","label":"work","detail":"Team","options":[
+  {"title":"work","active":true},{"title":"Switch to personal","detail":"5h 8%, week 20%","action":"2"}]}]}
+J

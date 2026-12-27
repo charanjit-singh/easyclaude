@@ -50,6 +50,8 @@ final class Store: ObservableObject {
     @Published var locals: [LocalSession] = []
     @Published var selection: Pane = .home
     @Published var opened: Set<Pane> = []
+    /// True while Command is held, to show each agent's number.
+    @Published var showNumbers = false
 
     private var timer: Timer?
     private var polling = false
@@ -71,6 +73,9 @@ final class Store: ObservableObject {
         env["TERM"] = "xterm-256color"
         env["COLORTERM"] = "truecolor"
         env["TERM_PROGRAM"] = "EasyClaude"
+        // Apps opened from Finder get a bare PATH; extensions need the usual tool folders.
+        env["PATH"] = ["\(NSHomeDirectory())/.local/bin", "/opt/homebrew/bin", "/usr/local/bin",
+                       env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"].joined(separator: ":")
         if env["LANG"] == nil { env["LANG"] = "en_US.UTF-8" }
         return env
     }()
@@ -102,6 +107,15 @@ final class Store: ObservableObject {
         guard case .agent(let current) = selection,
               let i = waiting.firstIndex(where: { $0.key == current }) else { return waiting.first }
         return waiting[(i + 1) % waiting.count]
+    }
+
+    // MARK: Collapsed sidebar groups
+
+    @Published private(set) var collapsed = Set(UserDefaults.standard.stringArray(forKey: "collapsedGroups") ?? [])
+
+    func toggleCollapsed(_ title: String) {
+        if collapsed.remove(title) == nil { collapsed.insert(title) }
+        UserDefaults.standard.set(collapsed.sorted(), forKey: "collapsedGroups")
     }
 
     // MARK: Pins
@@ -160,9 +174,9 @@ final class Store: ObservableObject {
     }
 
     @discardableResult
-    static func run(_ args: [String]) throws -> Data {
+    static func run(_ args: [String], executable: URL = URL(fileURLWithPath: claudePath)) throws -> Data {
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: claudePath)
+        p.executableURL = executable
         p.arguments = args
         p.environment = environment
         p.currentDirectoryURL = URL(fileURLWithPath: NSHomeDirectory())
@@ -179,7 +193,7 @@ final class Store: ObservableObject {
         watchdog.cancel()
         guard p.terminationStatus == 0 else {
             throw NSError(domain: "EasyClaude", code: Int(p.terminationStatus), userInfo: [
-                NSLocalizedDescriptionKey: "claude \(args.first ?? "") failed (exit \(p.terminationStatus))"])
+                NSLocalizedDescriptionKey: "\(executable.lastPathComponent) \(args.first ?? "") failed (exit \(p.terminationStatus))"])
         }
         return data
     }

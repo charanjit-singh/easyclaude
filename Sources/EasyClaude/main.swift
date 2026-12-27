@@ -5,7 +5,11 @@ import SwiftUI
 
 /// Keeps the visible terminal filling the pane, so Claude always learns its real width.
 final class PaneView: NSView {
-    var terminalFrame: NSRect { bounds.insetBy(dx: 8, dy: 6) }
+    var terminalFrame: NSRect {
+        // The window's content runs under the title bar, so start below it.
+        let top = max(safeAreaInsets.top, 6)
+        return NSRect(x: 10, y: 8, width: max(bounds.width - 20, 1), height: max(bounds.height - top - 10, 1))
+    }
     override func setFrameSize(_ size: NSSize) {
         super.setFrameSize(size)
         fit()
@@ -21,39 +25,52 @@ final class PaneView: NSView {
 
 final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSMenuItemValidation, SidebarActions, LocalProcessTerminalViewDelegate {
     let store: Store
+    let extensions: ExtensionHost
     private let content = PaneView()
     private var sidebarPane: NSSplitViewItem?
     private var terminals: [Pane: LocalProcessTerminalView] = [:]
     private var fontSize = UserDefaults.standard.object(forKey: "fontSize") as? Double ?? 13
     private lazy var bar = TouchBarController(
-        store: store, open: { [weak self] in self?.open($0) }, send: { [weak self] in self?.send($0) })
+        store: store, extensions: extensions, open: { [weak self] in self?.open($0) }, send: { [weak self] in self?.send($0) })
 
-    init(store: Store) {
+    init(store: Store, extensions: ExtensionHost) {
         self.store = store
+        self.extensions = extensions
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 780),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
         super.init(window: window)
         window.title = "EasyClaude"
         window.appearance = NSAppearance(named: .darkAqua)
         window.minSize = NSSize(width: 640, height: 360)
         window.tabbingMode = .disallowed
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        window.isOpaque = false
+        window.backgroundColor = .clear
         window.delegate = self
 
         let split = NSSplitViewController()
-        let side = NSSplitViewItem(sidebarWithViewController:
-            NSHostingController(rootView: Sidebar(store: store, actions: self)))
-        side.minimumThickness = 190
+        let splitView = SeamlessSplitView()
+        splitView.isVertical = true
+        split.splitView = splitView
+        // A plain item, not a "sidebar" one: macOS 26 draws those as a floating card.
+        let side = NSSplitViewItem(viewController:
+            NSHostingController(rootView: Sidebar(store: store, extensions: extensions, actions: self)))
+        side.minimumThickness = 200
         side.maximumThickness = 380
+        side.holdingPriority = .init(260)
         let mainVC = NSViewController()
-        content.wantsLayer = true
-        content.layer?.backgroundColor = Self.background.cgColor
         mainVC.view = content
         let main = NSSplitViewItem(viewController: mainVC)
         main.minimumThickness = 400
         split.addSplitViewItem(side)
         split.addSplitViewItem(main)
         split.splitView.autosaveName = "EasyClaudeSplit"
+        let backdrop = BackdropView()
+        backdrop.autoresizingMask = [.width, .height]
+        backdrop.frame = split.view.bounds
+        split.view.addSubview(backdrop, positioned: .below, relativeTo: nil)
         side.canCollapse = true
         sidebarPane = side
         window.contentViewController = split
@@ -63,6 +80,9 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         window.toolbar = toolbar
         window.toolbarStyle = .unifiedCompact
         window.setContentSize(NSSize(width: 1240, height: 780))
+        if UserDefaults.standard.object(forKey: "NSSplitView Subview Frames EasyClaudeSplit") == nil {
+            splitView.setPosition(250, ofDividerAt: 0)
+        }
         window.center()
         window.setFrameAutosaveName("EasyClaudeMain")
     }
@@ -91,6 +111,10 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         sidebarPane?.isCollapsed.toggle()
         window?.layoutIfNeeded()
     }
+
+    // In full screen macOS draws the toolbar on its own opaque strip, which would break the single surface.
+    func windowWillEnterFullScreen(_ n: Notification) { window?.toolbar?.isVisible = false }
+    func windowDidExitFullScreen(_ n: Notification) { window?.toolbar?.isVisible = true }
 
     override func makeTouchBar() -> NSTouchBar? { bar.fallbackBar }
     func appBecameActive() { bar.appBecameActive() }
@@ -162,6 +186,7 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         term.processDelegate = self
         term.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
         term.nativeBackgroundColor = Self.background
+        term.backgroundOpacity = 0 // the window's glass shows through
         term.nativeForegroundColor = NSColor(white: 0.9, alpha: 1)
         term.optionAsMetaKey = true
         terminals[pane] = term
@@ -258,7 +283,97 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
 
     func send(_ text: String) { terminals[store.selection]?.send(txt: text) }
 
+    // MARK: Search
+
+    private var palette: (view: NSView, model: PaletteModel)?
+
+    func showPalette() {
+        guard palette == nil, let root = window?.contentView else { return dismissPalette() }
+        let model = PaletteModel(items: paletteItems())
+        let view = NSHostingView(rootView: PaletteView(
+            model: model,
+            choose: { [weak self] in self?.choose($0) },
+            dismiss: { [weak self] in self?.dismissPalette() }))
+        view.frame = root.bounds
+        view.autoresizingMask = [.width, .height]
+        root.addSubview(view)
+        palette = (view, model)
+    }
+
+    private func dismissPalette() {
+        palette?.view.removeFromSuperview()
+        palette = nil
+        if let term = terminals[store.selection] { window?.makeFirstResponder(term) }
+    }
+
+    private func choose(_ item: PaletteItem) {
+        dismissPalette()
+        item.run()
+    }
+
+    /// Handles the search's navigation keys. Returns true when the key was used.
+    func paletteKey(_ e: NSEvent) -> Bool {
+        guard let model = palette?.model else { return false }
+        // Let an input method finish composing before Return or Escape means anything here.
+        if (window?.firstResponder as? NSTextView)?.hasMarkedText() == true { return false }
+        let ctrl = e.modifierFlags.contains(.control)
+        switch (e.keyCode, ctrl) {
+        case (53, _): dismissPalette()
+        case (125, _), (45, true): model.move(1)   // down, ctrl-n
+        case (126, _), (35, true): model.move(-1)  // up, ctrl-p
+        case (36, _), (76, _):
+            let r = model.results
+            if r.indices.contains(model.selected) { choose(r[model.selected]) }
+        default: return false
+        }
+        return true
+    }
+
+    private func paletteItems() -> [PaletteItem] {
+        var items = store.ordered.enumerated().map { i, a in
+            PaletteItem(id: a.key, title: a.title, detail: a.folder, group: a.group,
+                        shortcut: i < 9 ? "⌘\(i + 1)" : "", run: { [weak self] in self?.open(.agent(a.key)) })
+        }
+        items += store.locals.map { s in
+            PaletteItem(id: s.id.uuidString, title: s.title, detail: "Terminal", icon: s.isClaude ? "sparkle" : "terminal",
+                        run: { [weak self] in self?.open(.local(s.id)) })
+        }
+        func command(_ title: String, _ icon: String, _ key: String, _ run: @escaping () -> Void) {
+            items.append(PaletteItem(id: title, title: title, icon: icon, shortcut: key, run: run))
+        }
+        command("Next Needing You", "bell", "⌘J") { [weak self] in self?.goNext(nil) }
+        command("Agent View", "square.grid.2x2", "⌘0") { [weak self] in self?.open(.home) }
+        command("New Claude…", "plus", "⌘N") { [weak self] in self?.newClaude(in: nil) }
+        command("New Shell", "terminal", "⌘T") { [weak self] in self?.newShell(in: nil) }
+        if case .agent(let id) = store.selection, let a = store.agent(id) {
+            command(store.pins.contains(id) ? "Unpin \(a.title)" : "Pin \(a.title)", "pin", "⌘D") { [weak self] in self?.store.togglePin(id) }
+            if let cwd = a.cwd {
+                command("New Claude in \(a.folder)", "plus", "") { [weak self] in self?.newClaude(in: cwd) }
+                command("New Shell in \(a.folder)", "terminal", "") { [weak self] in self?.newShell(in: cwd) }
+            }
+        }
+        command("Toggle Sidebar", "sidebar.left", "⌘B") { [weak self] in self?.flipSidebar(nil) }
+        for e in extensions.enabled {
+            for option in (extensions.output[e.id]?.items ?? []).flatMap({ $0.options ?? [] })
+            where option.action != nil && option.disabled != true && option.active != true {
+                items.append(PaletteItem(id: "\(e.id)/\(option.title)", title: option.title, detail: e.id, icon: "puzzlepiece.extension",
+                                         run: { [weak self] in self?.extensions.perform(option, in: e) }))
+            }
+        }
+        return items
+    }
+
     // MARK: Menu actions
+
+    @objc func search(_ s: Any?) { showPalette() }
+    @objc func goForward(_ s: Any?) { step(1) }
+    @objc func goBack(_ s: Any?) { step(-1) }
+    /// Moves through the sidebar in the order it's shown.
+    private func step(_ d: Int) {
+        let panes = [Pane.home] + store.ordered.map { .agent($0.key) } + store.locals.map { .local($0.id) }
+        let i = panes.firstIndex(of: store.selection) ?? 0
+        open(panes[(i + d + panes.count) % panes.count])
+    }
 
     @objc func goHome(_ s: Any?) { open(.home) }
     @objc func goNext(_ s: Any?) { if let a = store.nextNeedingYou() { open(.agent(a.key)) } }
@@ -311,24 +426,33 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let store = Store()
+    private let extensions = ExtensionHost()
     private var main: MainController!
     private var bag = Set<AnyCancellable>()
 
     func applicationDidFinishLaunching(_ n: Notification) {
-        main = MainController(store: store)
+        main = MainController(store: store, extensions: extensions)
         buildMenu()
         main.showWindow(nil)
         main.open(.home)
         store.start()
+        extensions.start()
         store.$agents.receive(on: RunLoop.main).sink { [weak self] _ in
             let n = self?.store.needsYouCount ?? 0
             NSApp.dockTile.badgeLabel = n > 0 ? "\(n)" : nil
         }.store(in: &bag)
+        NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] e in
+            let held = e.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
+            if let store = self?.store, store.showNumbers != held { store.showNumbers = held }
+            return e
+        }
         // Shift-Return: newline in Claude's prompt instead of submit.
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
-            guard let self, e.keyCode == 36,
+            guard let self else { return e }
+            if self.main.paletteKey(e) { return nil }
+            guard e.keyCode == 36,
                   e.modifierFlags.intersection(.deviceIndependentFlagsMask) == .shift,
                   self.main.window?.firstResponder is TerminalView else { return e }
             self.main.send("\u{1b}\r")
@@ -341,7 +465,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.refresh()
         main.appBecameActive()
     }
-    func applicationDidResignActive(_ n: Notification) { main.appResignedActive() }
+    func applicationDidResignActive(_ n: Notification) {
+        main.appResignedActive()
+        store.showNumbers = false
+    }
     /// Quitting with the full-width bar still up can leave the system's Control Strip missing.
     func applicationWillTerminate(_ n: Notification) { main.appResignedActive() }
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool {
@@ -394,6 +521,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(view, "Smaller", #selector(MainController.smaller), "-", target: main)
 
         let agents = menu("Agents")
+        add(agents, "Search…", #selector(MainController.search), "k", target: main)
+        agents.addItem(.separator())
+        add(agents, "Previous", #selector(MainController.goBack), "[", target: main)
+        add(agents, "Next", #selector(MainController.goForward), "]", target: main)
         add(agents, "Agent View", #selector(MainController.goHome), "0", target: main)
         add(agents, "Next Needing You", #selector(MainController.goNext), "j", target: main)
         add(agents, "Pin or Unpin", #selector(MainController.togglePin), "d", target: main)
@@ -403,7 +534,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for i in 0..<9 {
             add(agents, "Go to Agent \(i + 1)", #selector(MainController.goIndex(_:)), "\(i + 1)", target: main, tag: i)
         }
+        menu("Extensions").delegate = self
         NSApp.mainMenu = root
+    }
+
+    /// The Extensions menu is rebuilt each time it opens, so it always matches the folder.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        for e in extensions.all {
+            let i = menu.addItem(withTitle: e.id, action: #selector(toggleExtension(_:)), keyEquivalent: "")
+            i.target = self
+            i.state = extensions.isEnabled(e.id) ? .on : .off
+            i.toolTip = extensions.errors[e.id]
+        }
+        if !extensions.all.isEmpty { menu.addItem(.separator()) }
+        menu.addItem(withTitle: "Open Extensions Folder", action: #selector(openExtensions), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Reload Extensions", action: #selector(reloadExtensions), keyEquivalent: "").target = self
+    }
+    @objc private func toggleExtension(_ i: NSMenuItem) { extensions.toggle(i.title) }
+    @objc private func reloadExtensions() { extensions.reload() }
+    @objc private func openExtensions() {
+        try? FileManager.default.createDirectory(at: ExtensionHost.userFolder, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(ExtensionHost.userFolder)
     }
 }
 

@@ -1,0 +1,38 @@
+#!/usr/bin/osascript -l JavaScript
+// Shows how much of your 5-hour and weekly Claude limits you've used.
+// Reads cswap if it's installed, otherwise ~/.cache/easyclaude/statusline.json (see docs/EXTENSIONS.md).
+const app = Application.currentApplication()
+app.includeStandardAdditions = true
+const PATH = 'export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; '
+const sh = cmd => { try { return app.doShellScript(PATH + cmd) } catch (e) { return "" } }
+
+function until(date) {
+  const m = Math.max(0, Math.round((date - Date.now()) / 60000))
+  const d = Math.floor(m / 1440), h = Math.floor(m / 60) % 24
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m % 60}m` : `${m}m`
+}
+
+function limits() {
+  const cswap = sh("cswap list --json 2>/dev/null")
+  if (cswap) {
+    const data = JSON.parse(cswap)
+    const u = (data.accounts.find(a => a.number === data.activeAccountNumber) || {}).usage
+    if (u) return [["5 hours", "5h", u.fiveHour], ["Week", "7d", u.sevenDay]]
+      .filter(x => x[2]).map(([name, short, w]) => ({ name, short, pct: w.pct, reset: new Date(w.resetsAt) }))
+  }
+  const cached = sh("cat ~/.cache/easyclaude/statusline.json 2>/dev/null")
+  const r = cached && JSON.parse(cached).rate_limits
+  if (!r) return []
+  return [["5 hours", "5h", r.five_hour], ["Week", "7d", r.seven_day]]
+    .filter(x => x[2]).map(([name, short, w]) => ({ name, short, pct: w.used_percentage, reset: new Date(w.resets_at * 1000) }))
+    .filter(l => l.reset > Date.now())
+}
+
+function run() {
+  const l = limits()
+  return JSON.stringify({
+    refresh: 60,
+    touchBar: l.map(x => `${x.short} ${Math.round(x.pct)}%`).join("  "),
+    items: l.map(x => ({ type: "meter", label: x.name, value: x.pct, detail: until(x.reset) })),
+  })
+}

@@ -7,78 +7,117 @@ protocol SidebarActions: AnyObject {
     func newShell(in cwd: String?)
     func newClaude(in cwd: String?)
     func stopAgent(_ agent: Agent)
+    func showPalette()
 }
 
 struct Sidebar: View {
     @ObservedObject var store: Store
+    let extensions: ExtensionHost
     weak var actions: SidebarActions?
+    @Namespace private var glass
 
     var body: some View {
         VStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
-                    Row(title: "Agent view", subtitle: nil, icon: "square.grid.2x2", dot: nil,
-                        selected: store.selection == .home, opened: false, pinned: nil,
-                        onPin: {}, onOpen: { actions?.open(.home) })
-
-                    section("Pinned", store.pinned)
-                    ForEach(Agent.Group.allCases, id: \.self) { g in
-                        section(g.label, store.unpinned(g))
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Button { actions?.showPalette() } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: "magnifyingglass").font(.system(size: 11)).frame(width: 16)
+                            Text("Search").font(.system(size: 13))
+                            Spacer()
+                            Text("⌘K").font(.system(size: 11)).opacity(0.7)
+                        }
+                        .foregroundColor(.white.opacity(0.5))
+                        .padding(.leading, 9).padding(.trailing, 10)
+                        .frame(height: 30)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    row(.home, "Agent view", icon: "square.grid.2x2")
+                    section("Pinned", store.pinned)
+                    ForEach(Agent.Group.allCases, id: \.self) { g in section(g.label, store.unpinned(g)) }
                     if !store.locals.isEmpty {
                         header("Terminals", store.locals.count)
-                        ForEach(store.locals, id: \.id) { s in
+                        ForEach(store.locals.filter { isShown(.local($0.id), in: "Terminals") }, id: \.id) { s in
                             let pane = Pane.local(s.id)
-                            Row(title: s.title, subtitle: (s.cwd as NSString).abbreviatingWithTildeInPath,
-                                icon: s.isClaude ? "sparkle" : "terminal", dot: nil,
-                                selected: store.selection == pane, opened: false, pinned: nil,
-                                onPin: {}, onOpen: { actions?.open(pane) },
-                                onKill: { actions?.requestClose(pane) })
+                            row(pane, s.title, icon: s.isClaude ? "sparkle" : "terminal",
+                                buttonIcon: "xmark", buttonHelp: "Kill terminal (⌘W)",
+                                onButton: { actions?.requestClose(pane) })
                             .contextMenu { Button("Kill Terminal") { actions?.requestClose(pane) } }
                         }
                     }
                 }
-                .padding(8)
+                .padding(.horizontal, 10)
+                .padding(.top, 6)
+                .padding(.bottom, 16)
+                .animation(.spring(response: 0.32, dampingFraction: 0.8), value: store.selection)
+                .animation(.spring(response: 0.4, dampingFraction: 0.85), value: store.ordered.map(\.key))
             }
+            // Fade rows out at the bottom instead of cutting them with a line.
+            .mask(VStack(spacing: 0) {
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 18)
+            })
             if let e = store.error {
-                Text(e).font(.caption).foregroundColor(.red).padding(8)
+                Text(e).font(.system(size: 11)).foregroundColor(.orange).padding(.horizontal, 18).padding(.bottom, 8)
             }
-            Divider()
-            HStack {
-                Button { actions?.newClaude(in: nil) } label: { Label("Claude", systemImage: "plus") }
-                    .help("New Claude in a folder (⌘N)")
-                Button { actions?.newShell(in: nil) } label: { Label("Shell", systemImage: "terminal") }
-                    .help("New shell (⌘T)")
-                Spacer()
+            ExtensionsPanel(host: extensions)
+            HStack(spacing: 8) {
+                footerButton("Claude", "plus", "New Claude in a folder (⌘N)") { actions?.newClaude(in: nil) }
+                footerButton("Shell", "terminal", "New shell (⌘T)") { actions?.newShell(in: nil) }
             }
-            .buttonStyle(.borderless)
-            .padding(10)
+            .padding(12)
         }
     }
 
-    private func header(_ title: String, _ count: Int) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
-            Text("\(count)")
+    private func footerButton(_ title: String, _ icon: String, _ help: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.system(size: 12, weight: .medium))
+                .frame(maxWidth: .infinity)
+                .frame(height: 28)
+                .contentShape(Rectangle())
         }
-        .font(.caption.weight(.semibold))
-        .foregroundColor(.secondary)
-        .padding(.horizontal, 8)
-        .padding(.top, 12)
-        .padding(.bottom, 2)
+        .buttonStyle(.plain)
+        .glass(cornerRadius: 14, interactive: true)
+        .help(help)
+    }
+
+    private func number(_ a: Agent) -> String? {
+        guard store.showNumbers, let i = store.ordered.firstIndex(where: { $0.key == a.key }), i < 9 else { return nil }
+        return "⌘\(i + 1)"
+    }
+
+    private func header(_ title: String, _ count: Int) -> some View {
+        GroupHeader(title: title, count: count, collapsed: store.collapsed.contains(title)) {
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { store.toggleCollapsed(title) }
+        }
+    }
+
+    /// A closed group still shows the agent you're looking at, so the selection never disappears.
+    private func isShown(_ pane: Pane, in title: String) -> Bool {
+        !store.collapsed.contains(title) || store.selection == pane
+    }
+
+    private func row(_ pane: Pane, _ title: String, detail: String? = nil, icon: String? = nil,
+                     group: Agent.Group? = nil, buttonIcon: String? = nil, buttonHelp: String = "",
+                     onButton: @escaping () -> Void = {}) -> some View {
+        Row(title: title, detail: detail, icon: icon, group: group,
+            selected: store.selection == pane, glass: glass,
+            buttonIcon: buttonIcon, buttonHelp: buttonHelp,
+            onButton: onButton, onOpen: { actions?.open(pane) })
     }
 
     @ViewBuilder
     private func section(_ title: String, _ list: [Agent]) -> some View {
         if !list.isEmpty {
             header(title, list.count)
-            ForEach(list, id: \.key) { a in
+            ForEach(list.filter { isShown(.agent($0.key), in: title) }, id: \.key) { a in
                 let pane = Pane.agent(a.key)
                 let isPinned = store.pins.contains(a.key)
-                Row(title: a.title, subtitle: a.folder, icon: nil, dot: Color(nsColor: a.group.color),
-                    selected: store.selection == pane, opened: store.opened.contains(pane), pinned: isPinned,
-                    onPin: { store.togglePin(a.key) }, onOpen: { actions?.open(pane) })
+                row(pane, a.title, detail: number(a) ?? (a.cwd == NSHomeDirectory() ? "~" : a.folder), group: a.group,
+                    buttonIcon: isPinned ? "pin.slash" : "pin", buttonHelp: isPinned ? "Unpin" : "Pin",
+                    onButton: { store.togglePin(a.key) })
                 .contextMenu {
                     Button(isPinned ? "Unpin" : "Pin") { store.togglePin(a.key) }
                     if isPinned {
@@ -89,9 +128,7 @@ struct Sidebar: View {
                     if let cwd = a.cwd {
                         Button("New Claude Here") { actions?.newClaude(in: cwd) }
                         Button("New Shell Here") { actions?.newShell(in: cwd) }
-                        Button("Show Folder in Finder") {
-                            NSWorkspace.shared.open(URL(fileURLWithPath: cwd))
-                        }
+                        Button("Show Folder in Finder") { NSWorkspace.shared.open(URL(fileURLWithPath: cwd)) }
                     }
                     Divider()
                     if store.opened.contains(pane) {
@@ -104,60 +141,97 @@ struct Sidebar: View {
     }
 }
 
-private struct Row: View {
+private struct GroupHeader: View {
     let title: String
-    let subtitle: String?
-    let icon: String?
-    let dot: Color?
-    let selected: Bool
-    let opened: Bool
-    let pinned: Bool?
-    let onPin: () -> Void
-    let onOpen: () -> Void
-    var onKill: (() -> Void)?
+    let count: Int
+    let collapsed: Bool
+    let toggle: () -> Void
     @State private var hover = false
 
     var body: some View {
-        HStack(spacing: 8) {
+        Button(action: toggle) {
+            HStack(spacing: 5) {
+                Text(title)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 8, weight: .bold))
+                    .rotationEffect(.degrees(collapsed ? 0 : 90))
+                    .opacity(hover || collapsed ? 1 : 0)
+                Spacer()
+                if collapsed { Text("\(count)").monospacedDigit() }
+            }
+            .font(.system(size: 11, weight: .medium))
+            .foregroundColor(.white.opacity(hover ? 0.6 : 0.38))
+            .padding(.leading, 9)
+            .padding(.trailing, 10)
+            .padding(.top, 14)
+            .padding(.bottom, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .accessibilityLabel("\(title), \(count)")
+        .accessibilityHint(collapsed ? "Expands the group" : "Collapses the group")
+    }
+}
+
+private struct Row: View {
+    let title: String
+    let detail: String?
+    let icon: String?
+    let group: Agent.Group?
+    let selected: Bool
+    let glass: Namespace.ID
+    let buttonIcon: String?
+    let buttonHelp: String
+    let onButton: () -> Void
+    let onOpen: () -> Void
+    @State private var hover = false
+
+    private var brightness: Double { selected || hover || group == .needsYou ? 1 : group == .done ? 0.55 : 0.8 }
+
+    var body: some View {
+        HStack(spacing: 7) {
             Group {
-                if let icon { Image(systemName: icon).font(.system(size: 11)) }
-                if let dot { Circle().fill(dot).frame(width: 8, height: 8) }
+                if let icon { Image(systemName: icon).font(.system(size: 11)).foregroundColor(.white.opacity(0.7)) }
+                if let group { StatusDot(group: group) }
             }
-            .frame(width: 14)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).lineLimit(1).fontWeight(opened || selected ? .semibold : .regular)
-                if let subtitle {
-                    Text(subtitle).font(.caption).foregroundColor(.secondary).lineLimit(1)
-                }
-            }
-            Spacer(minLength: 4)
-            if let onKill, hover || selected {
-                Button(action: onKill) {
-                    Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
-                        .frame(width: 20, height: 20)
-                        .contentShape(Rectangle())
+            .frame(width: 16, height: 16)
+            Text(title)
+                .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                .foregroundColor(.white.opacity(brightness))
+                .lineLimit(1)
+                .layoutPriority(1)
+            Spacer(minLength: 6)
+            if hover, let buttonIcon {
+                Button(action: onButton) {
+                    Image(systemName: buttonIcon).font(.system(size: 10.5, weight: .medium))
+                        .frame(width: 20, height: 20).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .foregroundColor(.secondary)
-                .help("Kill terminal (⌘W)")
-                .accessibilityLabel("Kill terminal")
-            }
-            if let pinned, pinned || hover {
-                Button(action: onPin) {
-                    Image(systemName: pinned ? "pin.fill" : "pin").font(.system(size: 11))
+                .foregroundColor(.white.opacity(0.6))
+                .help(buttonHelp)
+                .accessibilityLabel(buttonHelp)
+            } else if let detail, detail != title {
+                // Show the folder whole or not at all.
+                ViewThatFits(in: .horizontal) {
+                    Text(detail).font(.system(size: 11)).foregroundColor(.white.opacity(0.3)).fixedSize()
+                    Color.clear.frame(width: 0, height: 0)
                 }
-                .buttonStyle(.plain)
-                .foregroundColor(.secondary)
-                .help(pinned ? "Unpin" : "Pin")
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(RoundedRectangle(cornerRadius: 6)
-            .fill(selected ? Color.accentColor.opacity(0.3) : hover ? Color.primary.opacity(0.07) : .clear))
+        .padding(.leading, 9)
+        .padding(.trailing, hover && buttonIcon != nil ? 6 : 10)
+        .frame(height: 30)
+        .background {
+            if selected {
+                Color.clear.glass(cornerRadius: 10).matchedGeometryEffect(id: "selection", in: glass)
+            } else if hover {
+                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.05))
+            }
+        }
         .contentShape(Rectangle())
         .onTapGesture(perform: onOpen)
         .onHover { hover = $0 }
-        .help(title)
+        .help(detail.map { "\(title) in \($0)" } ?? title)
     }
 }

@@ -1,0 +1,42 @@
+#!/usr/bin/osascript -l JavaScript
+// Switch Claude accounts with cswap (claude-swap). Shows nothing unless cswap has two or more accounts.
+const app = Application.currentApplication()
+app.includeStandardAdditions = true
+const PATH = 'export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; '
+
+function run(argv) {
+  if (argv[0] === "action") {
+    const n = parseInt(argv[1], 10)
+    if (!(n > 0)) throw new Error("unknown action")
+    app.doShellScript(`${PATH}cswap switch ${n}`)
+    return ""
+  }
+  let data
+  try { data = JSON.parse(app.doShellScript(PATH + "cswap list --json 2>/dev/null")) } catch (e) { return '{"items":[]}' }
+  const all = data.accounts || []
+  if (all.length < 2) return '{"items":[]}'
+  const short = a => a.alias || a.email.split("@")[0]
+  const same = a => all.filter(b => short(b) === short(a)).length > 1
+  const name = a => same(a) ? `${short(a)} #${a.number}` : short(a)
+  const active = all.find(a => a.number === data.activeAccountNumber)
+  return JSON.stringify({
+    refresh: 60,
+    items: [{
+      type: "menu",
+      label: active ? name(active) : "No account",
+      detail: active && active.plan ? active.plan.label : "",
+      options: all.map(a => {
+        const ok = a.usageStatus !== "relogin_required"
+        const u = a.usage
+        return {
+          title: a === active ? name(a) : `Switch to ${name(a)}`,
+          detail: !ok ? "needs login" : u && u.fiveHour ? `5h ${Math.round(u.fiveHour.pct)}%` + (u.sevenDay ? `, week ${Math.round(u.sevenDay.pct)}%` : "") : "",
+          active: a === active,
+          disabled: !ok,
+          action: a === active ? undefined : String(a.number),
+          confirm: "Claude Code on this Mac will use this account from now on.",
+        }
+      }),
+    }],
+  })
+}

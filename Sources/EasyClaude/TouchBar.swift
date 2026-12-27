@@ -84,6 +84,8 @@ final class FadingView: NSView {
 final class TouchBarController: NSObject, NSTouchBarDelegate {
     private static let itemID = NSTouchBarItem.Identifier("com.cjsingh.easyclaude.all")
     private let store: Store
+    private let extensions: ExtensionHost
+    private let info = NSTextField(labelWithString: "")
     private let open: (Pane) -> Void
     private let send: (String) -> Void
     private var bag = Set<AnyCancellable>()
@@ -105,8 +107,9 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     private(set) var fading: FadingView!
     private var bar: NSTouchBar!
 
-    init(store: Store, open: @escaping (Pane) -> Void, send: @escaping (String) -> Void) {
+    init(store: Store, extensions: ExtensionHost, open: @escaping (Pane) -> Void, send: @escaping (String) -> Void) {
         self.store = store
+        self.extensions = extensions
         self.open = open
         self.send = send
         super.init()
@@ -128,10 +131,12 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         alertButton.bezelColor = .systemOrange
         alertButton.setContentHuggingPriority(.init(1), for: .horizontal)
 
-        let row = NSStackView(views: [homeButton, nextButton, scroll, keys, keysButton, alertButton, dismissButton])
+        let row = NSStackView(views: [homeButton, nextButton, scroll, keys, info, keysButton, alertButton, dismissButton])
         row.spacing = 8
         row.distribution = .fill
-        for b in [homeButton, nextButton, keysButton, dismissButton] {
+        info.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+        info.textColor = .secondaryLabelColor
+        for b in [homeButton, nextButton, info, keysButton, dismissButton] as [NSView] {
             b.setContentHuggingPriority(.required, for: .horizontal)
             b.setContentCompressionResistancePriority(.required, for: .horizontal)
         }
@@ -145,7 +150,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         bar.delegate = self
         bar.defaultItemIdentifiers = [Self.itemID]
 
-        store.objectWillChange
+        store.objectWillChange.merge(with: extensions.objectWillChange)
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.render() }
             .store(in: &bag)
@@ -186,6 +191,8 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         homeButton.isHidden = alerting
         nextButton.isHidden = alerting
         keysButton.isHidden = alerting
+        info.stringValue = String(extensions.touchBarText.prefix(32))
+        info.isHidden = alerting || showingKeys || info.stringValue.isEmpty
         scroll.isHidden = alerting || showingKeys
         keys.isHidden = alerting || !showingKeys
         alertButton.isHidden = !alerting

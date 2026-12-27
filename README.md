@@ -6,7 +6,7 @@
 
 ### Run a whole team of Claude Code agents from your Touch Bar.
 
-A small native Mac app: every agent in a sidebar, the real Claude Code in the main pane,
+A small native Mac app: every agent on one sheet of glass, the real Claude Code beside them,
 <br>and a Touch Bar that tells you who needs you, whatever app you're in.
 
 ![macOS 13+](https://img.shields.io/badge/macOS-13%2B-111?logo=apple&logoColor=white)
@@ -81,6 +81,12 @@ Orange needs you, blue is working, green is done. **Next** walks you through eve
 
 <img src="assets/touchbar-agents.png" width="100%" alt="Touch Bar with a coloured button for each agent">
 
+### Go anywhere by name
+
+<kbd>⌘</kbd> <kbd>K</kbd> finds agents, terminals and commands. A few letters are enough: `dkm` finds `dark-mode`.
+
+<img src="assets/search.png" width="100%" alt="Search window listing agents and commands with their shortcuts">
+
 ### Answer without hunting for keys
 
 Pick an option, change mode or interrupt.
@@ -91,11 +97,14 @@ Pick an option, change mode or interrupt.
 
 | | |
 |---|---|
-| **Live sidebar** | Agents sorted into Pinned, Needs you, Working and Done |
+| **Live sidebar** | Agents sorted into Pinned, Needs you, Working and Done. Click a heading to fold it away |
 | **Pinning** | Keep the agents you care about on top, in the sidebar and on the Touch Bar |
 | **The real Claude Code** | Your own `claude` in a real terminal, with your settings, plugins and login |
 | **Agents that outlive the window** | Close a pane or quit the app and background agents keep running |
 | **Shells too** | Open a terminal or a new Claude in any project folder |
+| **Usage at a glance** | Your 5-hour and weekly limits, in the sidebar and on the Touch Bar |
+| **Account switching** | Change Claude accounts with [cswap](https://pypi.org/project/claude-swap/), if you use it |
+| **Extensions** | Add your own meters and menus with [a small script](docs/EXTENSIONS.md) |
 | **Full-width Touch Bar** | Uses the whole strip, and dims when you're not using it |
 
 No Touch Bar? The sidebar, shortcuts and Dock badge work on any Mac.
@@ -104,8 +113,10 @@ No Touch Bar? The sidebar, shortcuts and Dock badge work on any Mac.
 
 | Keys | Action |
 |---|---|
+| <kbd>⌘</kbd> <kbd>K</kbd> | Search agents and commands |
 | <kbd>⌘</kbd> <kbd>J</kbd> | Next agent that needs you |
-| <kbd>⌘</kbd> <kbd>1</kbd> to <kbd>9</kbd> | Go to that agent |
+| <kbd>⌘</kbd> <kbd>1</kbd> to <kbd>9</kbd> | Go to that agent. Hold <kbd>⌘</kbd> to see the numbers |
+| <kbd>⌘</kbd> <kbd>[</kbd> and <kbd>⌘</kbd> <kbd>]</kbd> | Previous and next in the sidebar |
 | <kbd>⌘</kbd> <kbd>0</kbd> | Agent view |
 | <kbd>⌘</kbd> <kbd>D</kbd> | Pin or unpin |
 | <kbd>⌘</kbd> <kbd>N</kbd> | New Claude in a folder |
@@ -122,11 +133,11 @@ where you trust the project, because Claude will then run commands and edit file
 
 ## How it works
 
-About a thousand lines of Swift, with [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) as the terminal.
+Under two thousand lines of Swift, with [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) as the terminal.
 
 - The sidebar reads `claude agents --json` every few seconds.
 - Opening an agent runs `claude attach <id>`, so closing the pane only detaches.
-- EasyClaude itself has no accounts, analytics or network requests. Claude Code connects as it always does.
+- EasyClaude itself has no accounts, analytics or network requests. Claude Code and any extensions you add may connect on their own.
 - Covering the full Touch Bar relies on a private macOS call. If Apple removes it, the app uses the normal, narrower area.
 
 **Brightness and volume buttons missing after a crash?** Run `killall ControlStrip`, then switch to EasyClaude and back.
@@ -137,10 +148,11 @@ Run the app with invented agents instead of your own:
 
 ```sh
 swift build -c release
-EASYCLAUDE_CLI="$PWD/scripts/demo-claude" .build/release/EasyClaude
+EASYCLAUDE_CLI="$PWD/scripts/demo-claude" EASYCLAUDE_EXTENSIONS="$PWD/scripts/demo-extensions" .build/release/EasyClaude
 ```
 
-Issues and pull requests are welcome. Please use the demo agents for screenshots, so you don't share your own sessions.
+Issues and pull requests are welcome. If you change how something looks, run `./scripts/screenshots.sh` to retake the
+pictures on this page. It uses the demo agents, so your own sessions stay private.
 
 ## License
 
