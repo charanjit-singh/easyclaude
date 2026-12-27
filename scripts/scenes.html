@@ -1,0 +1,58 @@
+<!doctype html>
+<!-- The README pictures, composed from assets/raw. scripts/compose.sh renders each one: scenes.html#hero and so on.
+     .shot crops a raw capture: --x --y --w --h are raw pixels to keep, --s is the scale. -->
+<meta charset="utf-8">
+<style>
+body { margin: 0; background: #0b0b12; }
+section { display: none; position: relative; width: 1200px; overflow: hidden; }
+section:target { display: block; }
+section::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(#ffffff14, transparent 30%); }
+.shot { position: absolute; box-sizing: content-box; overflow: hidden;
+  width: calc(var(--w) * var(--s) * 1px); height: calc(var(--h) * var(--s) * 1px); }
+.shot img { position: absolute; transform-origin: 0 0; transform: scale(var(--s));
+  left: calc(var(--x) * var(--s) * -1px); top: calc(var(--y) * var(--s) * -1px); }
+.float { box-shadow: 0 0 0 1px #ffffff38, 0 50px 100px #000000a6, 0 12px 30px #00000070; }
+.bar { background: #000; border: 14px solid #000; border-radius: 26px; }
+#hero { height: 800px; background:
+  radial-gradient(700px 520px at 6% 0%, #ff9d4d, transparent),
+  radial-gradient(800px 620px at 100% 6%, #6a5cff, transparent),
+  radial-gradient(900px 600px at 70% 110%, #ff4f8b, transparent),
+  radial-gradient(700px 500px at 0% 100%, #1f6bff, transparent), #2a1c4a; }
+#search { height: 602px; background:
+  radial-gradient(760px 560px at 100% 0%, #38c6ff, transparent),
+  radial-gradient(800px 600px at 0% 20%, #7a4dff, transparent),
+  radial-gradient(800px 500px at 60% 110%, #ff5fa8, transparent), #251c55; }
+#usage { height: 400px; background:
+  radial-gradient(700px 460px at 0% 0%, #17c3a2, transparent),
+  radial-gradient(760px 520px at 100% 100%, #2f6bff, transparent), #0d3b52; }
+#alert { height: 260px; background:
+  radial-gradient(700px 360px at 30% 0%, #ff8a2b, transparent),
+  radial-gradient(700px 400px at 100% 100%, #ff3f6e, transparent), #6b1f3a; }
+#agents { height: 260px; background:
+  radial-gradient(700px 380px at 0% 0%, #2f7bff, transparent),
+  radial-gradient(800px 400px at 100% 100%, #8b4dff, transparent), #1b2160; }
+#keys { height: 260px; background:
+  radial-gradient(700px 380px at 100% 0%, #b44dff, transparent),
+  radial-gradient(800px 400px at 0% 100%, #ff5f7e, transparent), #3b1b5c; }
+</style>
+
+<section id="hero">
+  <div class="shot float" style="--x:0;--y:0;--w:2120;--h:1090;--s:.6;left:76px;top:70px;border-radius:20px"><img src="../assets/raw/window.png"></div>
+  <div class="shot bar float" style="--x:0;--y:0;--w:2008;--h:60;--s:.9;left:34px;top:674px"><img src="../assets/raw/touchbar-agents.png"></div>
+</section>
+<section id="search">
+  <div class="shot float" style="--x:521;--y:273;--w:1078;--h:760;--s:.86;left:136px;top:72px;border-radius:42px"><img src="../assets/raw/search.png"></div>
+</section>
+<section id="usage">
+  <div class="shot float" style="--x:0;--y:1122;--w:500;--h:190;--s:1.4;left:250px;top:67px;border-radius:30px"><img src="../assets/raw/window.png"></div>
+</section>
+<section id="alert">
+  <div class="shot bar float" style="--x:530;--y:0;--w:800;--h:60;--s:1.6;left:-30px;top:68px"><img src="../assets/raw/touchbar-alert.png"></div>
+</section>
+<section id="agents">
+  <div class="shot bar float" style="--x:0;--y:0;--w:2008;--h:60;--s:1.2;left:60px;top:80px"><img src="../assets/raw/touchbar-agents.png"></div>
+</section>
+<section id="keys">
+  <div class="shot bar float" style="--x:312;--y:0;--w:1696;--h:60;--s:.68;left:-30px;top:96px"><img src="../assets/raw/touchbar-keys.png"></div>
+</section>

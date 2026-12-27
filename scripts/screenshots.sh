@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Retake the README pictures in assets/ using the invented demo agents, never your own.
+# Retake the raw captures in assets/raw, then build the README pictures from them, using the invented demo agents, never your own.
 #   ./scripts/screenshots.sh
 # Needs a Mac with a Touch Bar, Google Chrome, and Accessibility + Screen Recording access for your terminal.
 # Don't touch the Mac while it runs (about 30 seconds). Look at every picture before committing.
@@ -57,17 +57,13 @@ print(mine.max { area($0) < area($1) }!["kCGWindowNumber"]!)
 S
 WINDOW=$(swift $TMP/window.swift $APP)
 
-window $TMP/window.png
-touchbar assets/touchbar-agents.png
+window assets/raw/window.png
+touchbar assets/raw/touchbar-agents.png
 menu "Search…" Agents; sleep 0.7
-window assets/search.png
+window assets/raw/search.png
 menu "Search…" Agents
 touch $DEMO_ALERT_FILE; sleep 5
-touchbar assets/touchbar-alert.png
+touchbar assets/raw/touchbar-alert.png
 
-sed "s#WINDOW#file://$TMP/window.png#; s#TOUCHBAR#file://$PWD/assets/touchbar-agents.png#" scripts/hero.html > $TMP/hero.html
-"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless --disable-gpu --hide-scrollbars \
-  --allow-file-access-from-files --user-data-dir=$TMP/chrome --force-device-scale-factor=1.5 \
-  --window-size=1400,1010 --screenshot=$PWD/assets/hero.png file://$TMP/hero.html >/dev/null 2>&1
-echo "saved assets/hero.png"
-echo "assets/touchbar-keys.png has no agent names and needs a finger on the keyboard button, so it's left as it is."
+./scripts/compose.sh
+echo "assets/raw/touchbar-keys.png has no agent names and needs a finger on the keyboard button, so it's left as it is."

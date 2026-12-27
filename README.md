@@ -87,6 +87,12 @@ Orange needs you, blue is working, green is done. **Next** walks you through eve
 
 <img src="assets/search.png" width="100%" alt="Search window listing agents and commands with their shortcuts">
 
+### See your limits before you hit them
+
+Your 5-hour and weekly usage, when each resets, and which account you're on.
+
+<img src="assets/usage.png" width="100%" alt="Usage meters: 5 hours at 42%, week at 71%, and the current account">
+
 ### Answer without hunting for keys
 
 Pick an option, change mode or interrupt.
@@ -152,7 +158,8 @@ EASYCLAUDE_CLI="$PWD/scripts/demo-claude" EASYCLAUDE_EXTENSIONS="$PWD/scripts/de
 ```
 
 Issues and pull requests are welcome. If you change how something looks, run `./scripts/screenshots.sh` to retake the
-pictures on this page. It uses the demo agents, so your own sessions stay private.
+pictures on this page, or `./scripts/compose.sh` to change only their crops and backgrounds. Both use the demo agents,
+so your own sessions stay private.
 
 ## License
 
