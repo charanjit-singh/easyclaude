@@ -1,0 +1,44 @@
+#!/bin/bash
+# The quick wheel. Its choices live in a settings file, so change them there and not here.
+file="$HOME/.config/easyclaude/wheel.json"
+
+defaults() {
+  cat <<'J'
+{
+  "hold": "option",
+  "side": "right",
+  "size": 1,
+  "answers": true,
+
+  "needsYou": [
+    { "title": "You decide", "send": "Go with whatever you recommend." },
+    { "title": "Explain", "send": "Explain the options simply before I choose." },
+    { "title": "Stop", "key": "escape" }
+  ],
+  "working": [
+    { "title": "Status?", "send": "Where are you, in one line?" },
+    { "title": "Then test", "send": "When you finish, run the tests." },
+    { "title": "Then commit", "send": "When you finish, commit the work." },
+    { "title": "Keep it simple", "send": "Keep it simple. No extra features." },
+    { "title": "Show changes", "send": "Show me what you changed so far." },
+    { "title": "Stop", "key": "escape" }
+  ],
+  "done": [
+    { "title": "Run tests", "send": "Run the tests and fix anything that fails." },
+    { "title": "Review it", "send": "Review your changes for bugs." },
+    { "title": "Commit", "send": "Commit this with a clear message." },
+    { "title": "What's next?", "send": "What should we do next?" },
+    { "title": "Simplify", "send": "Simplify what you just wrote." },
+    { "title": "Undo", "send": "Undo your last change." }
+  ]
+}
+J
+}
+
+if [[ $1 == action && $2 == settings ]]; then
+  [[ -f $file ]] || { mkdir -p "${file%/*}" && defaults > "$file"; }
+  exec open -t "$file"
+fi
+echo '{"refresh": 10, "settings": true, "items": [], "wheel":'
+if [[ -f $file ]]; then cat "$file"; else defaults; fi
+echo '}'

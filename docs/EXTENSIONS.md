@@ -48,7 +48,9 @@ Everything in a menu also shows up in <kbd>⌘</kbd> <kbd>K</kbd> search.
 |---|---|---|
 | Top level | `touchBar` | Short text for the Touch Bar. All extensions share about 32 characters |
 | Top level | `refresh` | Seconds between runs. Default 60, minimum 5 |
+| Top level | `settings` | `true` adds **Edit … Settings** to the menu, which runs your script as `action settings` |
 | Item | `detail` | Text on the right |
+| Menu | `value` | 0 to 100. Adds a progress bar under it |
 | Menu option | `detail` | Extra text after the title |
 | Menu option | `active` | `true` adds a tick |
 | Menu option | `disabled` | `true` greys it out |
@@ -74,4 +76,35 @@ mkdir -p ~/.cache/easyclaude && printf '%s' "$input" > ~/.cache/easyclaude/statu
 
 **`cswap`** switches and adds Claude accounts. It appears once [cswap](https://pypi.org/project/claude-swap/) is installed.
 
-Turn either off in the **Extensions** menu. To replace one, add your own with the same name.
+**`pomodoro`** is a timer: 25 minutes of focus, then a 5 minute break, with a bar that runs out. Click it to start or stop.
+
+**`wheel`** is the quick wheel described below.
+
+Turn any of them off in the **Extensions** menu. To replace one, add your own with the same name.
+
+## The quick wheel
+
+In a Claude session, hold <kbd>⌥</kbd>, move towards a choice and let go. Let go in the middle to cancel. You can also use
+the handle on the edge of the window, or press a number while the wheel is open.
+
+To change it, choose **Extensions > Edit Wheel Settings…** and save. Your changes show up within 10 seconds.
+
+```json
+{
+  "hold": "option",
+  "side": "right",
+  "size": 1,
+  "answers": true,
+  "needsYou": [{ "title": "You decide", "send": "Go with whatever you recommend." }],
+  "working": [{ "title": "Stop", "key": "escape" }],
+  "done": [{ "title": "Open Folder", "terminal": ["open", "/Users/Shared"] }]
+}
+```
+
+- **`hold`**: `option`, `control` or `off`. **`side`**: `right` or `left`. **`size`**: 0.7 to 1.3.
+- **`answers`** adds Claude's own numbered answers when it asks you something.
+- **`needsYou`**, **`working`** and **`done`** are the choices for each kind of session. The wheel fits eight.
+- **`send`** types that message and submits it. **`"key": "escape"`** interrupts Claude. `action`, `terminal` and `confirm` work
+  as they do in menus.
+
+Your own extension can provide a wheel too: print the same thing under `"wheel"`.

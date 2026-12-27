@@ -1,0 +1,2 @@
+#!/bin/bash
+exec env HOME=/nonexistent "${0%/*}/../../extensions/wheel" # the defaults, never your own settings

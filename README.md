@@ -87,6 +87,13 @@ Orange needs you, blue is working, green is done. **Next** walks you through eve
 
 <img src="assets/search.png" width="100%" alt="Search window listing agents and commands with their shortcuts">
 
+### Reply with a flick
+
+Hold <kbd>⌥</kbd>, move towards a choice, let go. The wheel offers Claude's own answers when it asks something, and handy next
+steps when it's working or done. [Make it yours](docs/EXTENSIONS.md#the-quick-wheel).
+
+<img src="assets/wheel.png" width="100%" alt="A round menu with six replies, one of them highlighted by an orange drop">
+
 ### See your limits before you hit them
 
 Your 5-hour and weekly usage, when each resets, and which account you're on.
@@ -117,6 +124,7 @@ cheers when an agent finishes. Touch the bar to get your buttons back, or turn i
 | **Shells too** | Open a terminal or a new Claude in any project folder |
 | **Usage at a glance** | Your 5-hour and weekly limits, in the sidebar and on the Touch Bar |
 | **Several accounts** | Add and switch Claude accounts with [cswap](https://pypi.org/project/claude-swap/), if you use it |
+| **Pomodoro** | 25 minutes of focus, then a 5 minute break |
 | **Extensions** | Add your own meters and menus with [a small script](docs/EXTENSIONS.md) |
 | **Full-width Touch Bar** | Uses the whole strip, and dims when you're not using it |
 
@@ -126,6 +134,7 @@ No Touch Bar? The sidebar, shortcuts and Dock badge work on any Mac.
 
 | Keys | Action |
 |---|---|
+| Hold <kbd>⌥</kbd> | Quick wheel, in a Claude session |
 | <kbd>⌘</kbd> <kbd>K</kbd> | Search agents and commands |
 | <kbd>⌘</kbd> <kbd>J</kbd> | Next agent that needs you |
 | <kbd>⌘</kbd> <kbd>1</kbd> to <kbd>9</kbd> | Go to that agent. Hold <kbd>⌘</kbd> to see the numbers |
@@ -146,7 +155,7 @@ where you trust the project, because Claude will then run commands and edit file
 
 ## How it works
 
-Under two thousand lines of Swift, with [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) as the terminal.
+About two and a half thousand lines of Swift, with [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) as the terminal.
 
 - The sidebar reads `claude agents --json` every few seconds.
 - Opening an agent runs `claude attach <id>`, so closing the pane only detaches.

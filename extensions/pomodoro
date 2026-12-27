@@ -1,0 +1,31 @@
+#!/bin/bash
+# A simple Pomodoro: 25 minutes of focus, then a 5 minute break.
+state="$HOME/.cache/easyclaude/pomodoro" # "<focus|break> <end time>", or missing when stopped
+now=$(date +%s)
+begin() { mkdir -p "${state%/*}" && echo "$1 $((now + $2 * 60))" > "$state"; }
+notify() { osascript -e "display notification \"$1\" with title \"Pomodoro\" sound name \"Glass\"" >/dev/null 2>&1; }
+
+if [[ $1 == action ]]; then
+  case $2 in
+    start) begin focus 25 ;;
+    stop) rm -f "$state" ;;
+  esac
+  exit
+fi
+
+[[ -f $state ]] && read -r phase end < "$state"
+if [[ -n $end ]] && ((now >= end)); then
+  # Say nothing about a timer that ran out while the Mac was asleep or the app was closed.
+  if ((now - end > 120)); then rm -f "$state"; phase=
+  elif [[ $phase == focus ]]; then begin break 5; phase=break end=$((now + 300)); notify "Time for a 5 minute break."
+  else rm -f "$state"; phase=; notify "Break's over. Ready when you are."
+  fi
+fi
+
+if [[ -z $phase ]]; then
+  echo '{"refresh":3600,"items":[{"type":"menu","label":"Pomodoro","detail":"25m","options":[{"title":"Start 25 Minutes","action":"start"}]}]}'
+else
+  left=$((end - now)) mins=$(((end - now + 59) / 60))m
+  [[ $phase == focus ]] && label=Focus total=1500 || label=Break total=300
+  echo "{\"refresh\":$((left < 10 ? left : 10)),\"touchBar\":\"$label $mins\",\"items\":[{\"type\":\"menu\",\"label\":\"$label\",\"detail\":\"$mins left\",\"value\":$((left * 100 / total)),\"options\":[{\"title\":\"Stop Pomodoro\",\"action\":\"stop\"},{\"title\":\"Restart 25 Minutes\",\"action\":\"start\"}]}]}"
+fi

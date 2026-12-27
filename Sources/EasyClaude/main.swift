@@ -19,7 +19,10 @@ final class PaneView: NSView {
         fit()
     }
     private func fit() {
-        for v in subviews where v.frame != terminalFrame { v.frame = terminalFrame }
+        for v in subviews {
+            let f = v is WheelView ? bounds : terminalFrame
+            if v.frame != f { v.frame = f }
+        }
     }
 }
 
@@ -27,6 +30,8 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     let store: Store
     let extensions: ExtensionHost
     private let content = PaneView()
+    let wheel = WheelView(frame: .zero)
+    private var bag = Set<AnyCancellable>()
     private var sidebarPane: NSSplitViewItem?
     private var terminals: [Pane: LocalProcessTerminalView] = [:]
     private var fontSize = UserDefaults.standard.object(forKey: "fontSize") as? Double ?? 13
@@ -86,6 +91,16 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         }
         window.center()
         window.setFrameAutosaveName("EasyClaudeMain")
+
+        wheel.frame = content.bounds
+        content.addSubview(wheel)
+        wheel.prepare = { [weak self] in self?.wheelContent() }
+        wheel.choose = { [weak self] in self?.choose($0) }
+        store.objectWillChange.merge(with: extensions.objectWillChange)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.updateWheel() }
+            .store(in: &bag)
+        updateWheel()
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -119,7 +134,10 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
 
     override func makeTouchBar() -> NSTouchBar? { bar.fallbackBar }
     func appBecameActive() { bar.appBecameActive() }
-    func appResignedActive() { bar.appResignedActive() }
+    func appResignedActive() {
+        bar.appResignedActive()
+        wheel.close()
+    }
 
     // MARK: Panes
 
@@ -162,9 +180,9 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     private func show(_ pane: Pane) {
         guard let term = terminals[pane] else { return }
         if term.superview !== content {
-            content.subviews.forEach { $0.removeFromSuperview() }
+            content.subviews.filter { $0 !== wheel }.forEach { $0.removeFromSuperview() }
             term.frame = content.terminalFrame
-            content.addSubview(term)
+            content.addSubview(term, positioned: .below, relativeTo: wheel)
         }
         window?.makeFirstResponder(term)
         store.selection = pane
@@ -295,6 +313,76 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     }
 
     func send(_ text: String) { terminals[store.selection]?.send(txt: text) }
+
+    // MARK: Wheel
+
+    private func updateWheel() {
+        wheel.config = extensions.wheel?.config
+        var isClaude = false
+        switch store.selection {
+        case .agent: isClaude = true
+        case .local(let id): isClaude = store.locals.first { $0.id == id }?.isClaude == true
+        case .home: break
+        }
+        wheel.isHidden = wheel.config == nil || !isClaude
+        if wheel.isHidden { wheel.close() }
+    }
+
+    private func screen(_ term: LocalProcessTerminalView) -> String {
+        String(decoding: term.getBufferAsData(), as: UTF8.self)
+    }
+
+    private func wheelContent() -> WheelContent? {
+        guard palette == nil, let term = terminals[store.selection], let config = extensions.wheel?.config else { return nil }
+        let text = screen(term), answers = Question.answers(in: text)
+        var group = Agent.Group.done, name = "Claude"
+        if case .agent(let id) = store.selection, let a = store.agent(id) {
+            (group, name) = (a.group, a.title)
+        } else if text.suffix(1500).contains("esc to interrupt") {
+            group = .working
+        }
+        if answers != nil { group = .needsYou }
+        var items: [WheelItem] = []
+        if config.answers != false {
+            items = (answers ?? [:]).sorted { $0.key < $1.key }.prefix(5).map {
+                WheelItem(title: $0.value, detail: "Answers \($0.key)", action: .answer($0.key, $0.value))
+            }
+        }
+        items += config.options(group).map {
+            WheelItem(title: $0.title, detail: $0.detail ?? $0.send ?? ($0.key == "escape" ? "Interrupts Claude" : ""), action: .option($0))
+        }
+        return WheelContent(heading: name, status: group.label, color: Color(nsColor: group.color), items: Array(items.prefix(8)))
+    }
+
+    private func choose(_ item: WheelItem) {
+        guard let term = terminals[store.selection] else { return }
+        switch item.action {
+        case .answer(let n, let label):
+            // The question may have changed while the wheel was open.
+            guard Question.answers(in: screen(term))?[n] == label else { return NSSound.beep() }
+            term.send(txt: "\(n)")
+        case .option(let o):
+            if o.key == "escape" {
+                term.send(txt: "\u{1b}")
+            } else if let text = o.send {
+                say(text, to: term)
+            } else if let e = extensions.wheel?.ext {
+                extensions.perform(o, in: e)
+            }
+        }
+    }
+
+    /// Types and submits a message. A question on screen is dismissed first, since Return would answer it.
+    private func say(_ text: String, to term: LocalProcessTerminalView) {
+        let asking = Question.answers(in: screen(term)) != nil
+        if asking { term.send(txt: "\u{1b}") }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (asking ? 0.6 : 0)) { [weak self, weak term] in
+            guard let self, let term else { return }
+            guard Question.answers(in: self.screen(term)) == nil else { return NSSound.beep() }
+            term.send(txt: "\u{1b}[200~\(text)\u{1b}[201~")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak term] in term?.send(txt: "\r") }
+        }
+    }
 
     // MARK: Search
 
@@ -464,12 +552,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] e in
             let held = e.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
             if let store = self?.store, store.showNumbers != held { store.showNumbers = held }
+            if self?.main.window?.isKeyWindow == true { self?.main.wheel.modifiersChanged(e) }
             return e
         }
         // Shift-Return: newline in Claude's prompt instead of submit.
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
             guard let self else { return e }
-            if self.main.paletteKey(e) { return nil }
+            if self.main.paletteKey(e) || self.main.wheel.handleKey(e) { return nil }
             guard e.keyCode == 36,
                   e.modifierFlags.intersection(.deviceIndependentFlagsMask) == .shift,
                   self.main.window?.firstResponder is TerminalView else { return e }
@@ -567,10 +656,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             i.toolTip = extensions.errors[e.id]
         }
         if !extensions.all.isEmpty { menu.addItem(.separator()) }
+        for e in extensions.enabled where extensions.output[e.id]?.settings == true {
+            let i = menu.addItem(withTitle: "Edit \(e.id.capitalized) Settings…", action: #selector(editSettings(_:)), keyEquivalent: "")
+            i.target = self
+            i.representedObject = e.id
+        }
         menu.addItem(withTitle: "Open Extensions Folder", action: #selector(openExtensions), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Reload Extensions", action: #selector(reloadExtensions), keyEquivalent: "").target = self
     }
     @objc private func toggleExtension(_ i: NSMenuItem) { extensions.toggle(i.title) }
+    @objc private func editSettings(_ i: NSMenuItem) {
+        if let e = extensions.enabled.first(where: { $0.id == i.representedObject as? String }) { extensions.run("settings", in: e) }
+    }
     @objc private func reloadExtensions() { extensions.reload() }
     @objc private func openExtensions() {
         try? FileManager.default.createDirectory(at: ExtensionHost.userFolder, withIntermediateDirectories: true)

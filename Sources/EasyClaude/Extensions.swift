@@ -12,6 +12,9 @@ struct ExtensionOutput: Decodable, Equatable {
         var confirm: String?
         /// A program and its arguments, run in a new terminal pane.
         var terminal: [String]?
+        /// Wheel only: text to send to the session, or "escape" to interrupt it.
+        var send: String?
+        var key: String?
         /// A submenu.
         var options: [Option]?
 
@@ -31,13 +34,18 @@ struct ExtensionOutput: Decodable, Equatable {
     var items: [Item] = []
     var touchBar: String?
     var refresh: Double?
+    var wheel: WheelConfig?
+    /// Adds "Edit … Settings" to the Extensions menu, which runs the action "settings".
+    var settings: Bool?
 
-    private enum CodingKeys: String, CodingKey { case items, touchBar, refresh }
+    private enum CodingKeys: String, CodingKey { case items, touchBar, refresh, wheel, settings }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         items = try c.decodeIfPresent([Item].self, forKey: .items) ?? []
         touchBar = try c.decodeIfPresent(String.self, forKey: .touchBar)
         refresh = try c.decodeIfPresent(Double.self, forKey: .refresh)
+        wheel = try c.decodeIfPresent(WheelConfig.self, forKey: .wheel)
+        settings = try c.decodeIfPresent(Bool.self, forKey: .settings)
     }
 }
 
@@ -76,6 +84,12 @@ final class ExtensionHost: ObservableObject {
     func isEnabled(_ id: String) -> Bool { !disabled.contains(id) }
     var touchBarText: String {
         enabled.compactMap { output[$0.id]?.touchBar }.filter { !$0.isEmpty }.joined(separator: "  ·  ")
+    }
+
+    /// The first extension that provides a wheel.
+    var wheel: (ext: Ext, config: WheelConfig)? {
+        for e in enabled { if let w = output[e.id]?.wheel { return (e, w) } }
+        return nil
     }
 
     func start() {
@@ -154,6 +168,10 @@ final class ExtensionHost: ObservableObject {
             return
         }
         guard let action = option.action else { return }
+        run(action, in: e)
+    }
+
+    func run(_ action: String, in e: Ext) {
         DispatchQueue.global().async {
             let result = Result { try Store.run(["action", action], executable: e.url) }
             DispatchQueue.main.async {
@@ -187,9 +205,12 @@ struct ExtensionsPanel: View {
         switch item.type {
         case "meter": Meter(label: item.label, value: item.value ?? 0, detail: item.detail)
         case "menu":
-            Menu { OptionList(options: item.options ?? []) { host.perform($0, in: e) } } label: { line(item, icon: "chevron.up.chevron.down").contentShape(Rectangle()) }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
+            VStack(spacing: 5) {
+                Menu { OptionList(options: item.options ?? []) { host.perform($0, in: e) } } label: { line(item, icon: "chevron.up.chevron.down").contentShape(Rectangle()) }
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                if let v = item.value { Bar(value: v, color: .white) }
+            }
         default: line(item)
         }
     }
@@ -226,6 +247,21 @@ private struct OptionList: View {
     }
 }
 
+private struct Bar: View {
+    let value: Double
+    let color: Color
+
+    var body: some View {
+        GeometryReader { g in
+            Capsule().fill(Color.white.opacity(0.1))
+            Capsule().fill(color.opacity(0.85))
+                .frame(width: max(3, g.size.width * min(max(value, 0), 100) / 100))
+                .animation(.spring(response: 0.6), value: value)
+        }
+        .frame(height: 3)
+    }
+}
+
 private struct Meter: View {
     let label: String
     let value: Double
@@ -242,13 +278,7 @@ private struct Meter: View {
                 if let detail { Text(detail).foregroundColor(.secondary).lineLimit(1) }
             }
             .font(.system(size: 11.5))
-            GeometryReader { g in
-                Capsule().fill(Color.white.opacity(0.1))
-                Capsule().fill(color.opacity(0.85))
-                    .frame(width: max(3, g.size.width * min(max(value, 0), 100) / 100))
-                    .animation(.spring(response: 0.6), value: value)
-            }
-            .frame(height: 3)
+            Bar(value: value, color: color)
         }
         .accessibilityElement(children: .combine)
     }

@@ -4,7 +4,7 @@
 #   ./build.sh --release  build a universal, Developer ID signed zip in dist/
 set -euo pipefail
 cd "${0:A:h}"
-VERSION=1.2.0
+VERSION=1.3.0
 APP=dist/EasyClaude.app
 
 rm -rf $APP

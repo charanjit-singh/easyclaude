@@ -35,6 +35,10 @@ section::after { content: ""; position: absolute; inset: 0; pointer-events: none
 #keys { height: 260px; background:
   radial-gradient(700px 380px at 100% 0%, #b44dff, transparent),
   radial-gradient(800px 400px at 0% 100%, #ff5f7e, transparent), #3b1b5c; }
+#wheel { height: 620px; background:
+  radial-gradient(760px 560px at 0% 0%, #ff8a3c, transparent),
+  radial-gradient(800px 620px at 100% 100%, #5b4dff, transparent), #4a2350; }
+#wheel img { position: absolute; left: 268px; top: 0; width: 648px; filter: drop-shadow(0 40px 60px #0009); }
 </style>
 
 <section id="hero">
@@ -56,3 +60,4 @@ section::after { content: ""; position: absolute; inset: 0; pointer-events: none
 <section id="keys">
   <div class="shot bar float" style="--x:312;--y:0;--w:1696;--h:60;--s:.68;left:-30px;top:96px"><img src="../assets/raw/touchbar-keys.png"></div>
 </section>
+<section id="wheel"><img src="../assets/raw/wheel.png"></section>

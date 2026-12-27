@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>EasyClaude quick wheel</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; display: grid; place-content: center; gap: 18px; padding: 24px; color: #eee; font: 14px/1.45 -apple-system, system-ui, sans-serif; user-select: none; -webkit-user-select: none;
+  background: radial-gradient(900px 600px at 100% 40%, #3b2f7a, transparent), radial-gradient(800px 600px at 0 0, #7a4423, transparent), #14131c; }
+.tip { text-align: center; color: #ffffffb0; margin: 0; }
+kbd { font: 600 12px -apple-system, system-ui, sans-serif; background: #ffffff1f; border-radius: 5px; padding: 2px 7px; }
+#win { position: relative; width: min(1100px, calc(100vw - 48px)); height: 660px; display: flex; overflow: hidden; border-radius: 18px; background: #1b1b1ff2; box-shadow: 0 0 0 1px #ffffff26, 0 40px 90px #000a; }
+#side { width: 232px; flex: none; padding: 54px 10px 0; }
+#side h4 { margin: 14px 9px 4px; font-size: 11px; font-weight: 500; color: #ffffff61; }
+.row { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 9px; width: 100%; height: 30px; padding: 0 9px; border-radius: 9px; cursor: pointer; }
+.row.on { background: #0006; box-shadow: 0 0 0 1px #ffffff24; font-weight: 600; } .row:focus-visible { box-shadow: 0 0 0 2px #0a84ff; }
+.dot { width: 7px; height: 7px; border-radius: 50%; }
+#term { flex: 1; padding: 54px 24px 20px; font: 13px/1.6 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow: hidden; }
+#term .me { color: #fff; font-weight: 700; } #term .ask { color: #e39a4a; font-weight: 700; } #term .dim { color: #ffffff70; }
+#shade { position: absolute; inset: 0; background: linear-gradient(90deg, transparent 35%, #000000b3); opacity: 0; transition: opacity .18s; pointer-events: none; }
+#wheel { position: absolute; right: 26px; top: 50%; width: 390px; height: 390px; margin-top: -195px; transform: translateX(185px) scale(.1); opacity: 0; pointer-events: none;
+  transition: transform .26s cubic-bezier(.2, 1.25, .4, 1), opacity .14s; }
+.open #wheel { transform: none; opacity: 1; pointer-events: auto; } .open #shade { opacity: 1; }
+#knob { position: absolute; right: 12px; top: 50%; width: 34px; height: 34px; margin-top: -17px; border-radius: 50%; border: 0; padding: 0; cursor: pointer; background: #ffffff14; box-shadow: 0 0 0 1px #ffffff2e; transition: opacity .15s, background .15s; touch-action: none; }
+#knob:hover, #knob:focus-visible { background: #ffffff30; outline: 0; } .open #knob { opacity: 0; }
+#knob svg { width: 18px; height: 18px; display: block; margin: 8px; }
+.slice path.bg { fill: #26262cf0; stroke: #ffffff24; stroke-width: 1; transition: fill .1s; }
+.slice { cursor: pointer; transition: transform .14s; }
+.slice.hot path.bg { fill: var(--hot); } .slice.hot { transform: var(--push); }
+.slice text { fill: #ffffffd0; font: 500 13px -apple-system, system-ui, sans-serif; text-anchor: middle; } .slice.hot text { fill: #fff; font-weight: 700; }
+.slice .n { fill: #ffffff59; font-size: 11px; } .slice.hot .n { fill: #ffffffc0; }
+#mid { position: absolute; left: 50%; top: 50%; width: 138px; height: 138px; margin: -69px; border-radius: 50%; background: #131317; box-shadow: 0 0 0 1px #ffffff24; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 14px; pointer-events: none; }
+#mid b { font-size: 13px; } #mid span { font-size: 11.5px; line-height: 1.35; color: #ffffffa0; margin-top: 3px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+<p class="tip">Hold <kbd>⌥ Option</kbd> (or the round button on the right), move the mouse towards a choice, then let go. Let go in the middle to cancel.</p>
+<div id="win">
+  <div id="side"></div><div id="term"></div><div id="shade"></div>
+  <button id="knob" aria-label="Open quick wheel"><svg viewBox="0 0 18 18" fill="none" stroke="#fff" stroke-width="1.6"><circle cx="9" cy="9" r="7.5"/><circle cx="9" cy="9" r="2.6"/><path d="M9 1.5v4.9M2.5 12.7l4.2-2.4M15.5 12.7l-4.2-2.4"/></svg></button>
+  <div id="wheel"><svg viewBox="-195 -195 390 390" width="390" height="390"></svg><div id="mid"></div></div>
+</div>
+<p class="tip">The choices change with the session. Pick another agent on the left to compare. Quick tap keeps the wheel open; <kbd>1</kbd> to <kbd>6</kbd> also work.</p>
+<script>
+// Each choice: label, then exactly what gets sent to the session.
+const SETS = {
+  needs: { name: "Needs you", color: "#ff9500", items: [["Yes, add it", "1"], ["Only on main", "2"], ["No", "3"], ["You decide", "Go with whatever you recommend."], ["Explain", "Explain the options simply before I choose."], ["Stop", "Esc"]] },
+  working: { name: "Working", color: "#0a84ff", items: [["Status?", "Where are you, in one line?"], ["Then test", "When you finish, run the tests."], ["Then commit", "When you finish, commit the work."], ["Keep it simple", "Keep it simple. No extra features."], ["Show diff", "Show me what you changed so far."], ["Stop", "Esc"]] },
+  done: { name: "Done", color: "#30a14e", items: [["Run tests", "Run the tests and fix anything that fails."], ["Review it", "Review your changes for bugs."], ["Commit", "Commit this with a clear message."], ["What's next?", "What should we do next?"], ["Simplify", "Simplify what you just wrote."], ["Undo", "Undo your last change."]] },
+}
+const AGENTS = [
+  ["checkout-flow", "needs", "● Fixed. All 26 checkout tests pass.\n\n<span class=ask>Should I add a Safari run to CI so this can't come back?</span>\n\n❯ 1. Yes, add it\n  2. Yes, but only on main\n  3. No, leave CI alone"],
+  ["payments-api", "working", "● Moving refunds to the new queue.\n\n● Update(src/refunds/worker.ts)\n<span class=dim>  Updated with 41 additions and 12 removals</span>\n\n✻ Working… (1m 12s)"],
+  ["docs-refresh", "done", "● Rewrote the setup guide and fixed 9 broken links.\n\n<span class=dim>  Finished in 4m 03s</span>"],
+]
+const $ = id => document.getElementById(id), svg = document.querySelector("#wheel svg"), win = $("win")
+let cur = 0, hot = -1, open = false, sticky = false, from = null, last = [0, 0], at = 0
+const set = () => SETS[AGENTS[cur][1]]
+const polar = (r, a) => [Math.sin(a) * r, -Math.cos(a) * r]
+function side() {
+  $("side").innerHTML = Object.entries(SETS).map(([k, s]) => `<h4>${s.name}</h4>` + AGENTS.map((a, i) => a[1] === k ? `<button class="row ${i === cur ? "on" : ""}" data-i="${i}"><span class="dot" style="background:${s.color}"></span>${a[0]}</button>` : "").join("")).join("")
+  document.querySelectorAll(".row").forEach(b => b.onclick = () => { cur = +b.dataset.i; side(); show() })
+  $("term").innerHTML = AGENTS[cur][2]
+}
+function show() {
+  const items = set().items, n = items.length, step = Math.PI * 2 / n, R = 188, r = 76, gap = .02
+  svg.innerHTML = items.map(([label], i) => {
+    const a = i * step - step / 2 + gap, b = (i + 1) * step - step / 2 - gap, g2 = gap * R / r
+    const p = [polar(R, a), polar(R, b), polar(r, b + gap - g2), polar(r, a - gap + g2)].map(v => v.map(x => x.toFixed(1)).join(" "))
+    const [x, y] = polar(134, i * step), [px, py] = polar(6, i * step)
+    return `<g class="slice" data-i="${i}" style="--hot:${label === "Stop" || label === "Undo" ? "#d9403a" : set().color};--push:translate(${px}px,${py}px)"><path class="bg" d="M${p[0]}A${R} ${R} 0 0 1 ${p[1]}L${p[2]}A${r} ${r} 0 0 0 ${p[3]}Z"/><text x="${x}" y="${y + 1}">${label}</text><text class="n" x="${x}" y="${y + 18}">${i + 1}</text></g>`
+  }).join("")
+  mark(-1)
+}
+function mark(i) {
+  hot = i
+  svg.querySelectorAll(".slice").forEach((g, k) => g.classList.toggle("hot", k === i))
+  const it = set().items[i]
+  $("mid").innerHTML = it ? `<b>${it[0]}</b><span>${it[1] === "Esc" ? "Interrupts Claude" : it[1].length === 1 ? "Answers " + it[1] : it[1]}</span>` : `<b>${AGENTS[cur][0]}</b><span>${set().name}</span>`
+}
+function start(x, y) { if (open) return; show(); open = true; sticky = false; from = [x, y]; at = performance.now(); win.classList.add("open") }
+function close() { open = sticky = false; from = null; win.classList.remove("open") }
+function send() {
+  const it = set().items[hot]; close(); if (!it) return
+  const a = AGENTS[cur], stop = it[1] === "Esc"
+  a[2] = `${a[2].replace(/\n\n✻ Working….*$/s, "")}\n\n` + (stop ? `<span class=dim>⎿ Interrupted. What should Claude do instead?</span>` : `<span class=me>&gt; ${it[1].length === 1 ? it[0] : it[1]}</span>\n\n✻ Working… (0s)`)
+  a[1] = stop ? "done" : "working"; side()
+}
+function aim(x, y) {
+  last = [x, y]; if (!open) return
+  let dx, dy, dead
+  if (sticky) { const b = $("wheel").getBoundingClientRect(); dx = x - b.x - b.width / 2; dy = y - b.y - b.height / 2; dead = 72; if (Math.hypot(dx, dy) > 210) return mark(-1) }
+  else { dx = x - from[0]; dy = y - from[1]; dead = 26 }
+  const n = set().items.length
+  const i = Math.hypot(dx, dy) < dead ? -1 : Math.round(((Math.atan2(dx, -dy) + Math.PI * 2) % (Math.PI * 2)) / (Math.PI * 2 / n)) % n
+  if (i !== hot) mark(i)
+}
+function release() { if (!open || sticky) return; if (hot < 0 && performance.now() - at < 260) { sticky = true; return } send() }
+addEventListener("pointermove", e => aim(e.clientX, e.clientY))
+$("knob").onpointerdown = e => { e.preventDefault(); start(e.clientX, e.clientY) }
+addEventListener("pointerup", release)
+addEventListener("pointerdown", e => { if (open && sticky) { aim(e.clientX, e.clientY); send() } }, true)
+addEventListener("keydown", e => {
+  if (e.key === "Alt") { e.preventDefault(); if (!e.repeat && !open) start(...last); else if (!e.repeat) close() }
+  else if (e.key === "Escape") close()
+  else if (open && /^Digit[1-6]$/.test(e.code)) { e.preventDefault(); mark(+e.code[5] - 1); send() }
+})
+addEventListener("keyup", e => { if (e.key === "Alt") release() })
+addEventListener("blur", close)
+$("knob").onclick = e => { if (e.detail === 0) { start(0, 0); sticky = true } }
+side(); show()
+if (location.hash) { cur = +location.hash[1] || 0; side(); start(0, 0); sticky = true; mark(3) }
+</script>
+</html>
