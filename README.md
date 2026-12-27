@@ -14,14 +14,15 @@ A small native Mac app: every agent in a sidebar, the real Claude Code in the ma
 ![Apple silicon and Intel](https://img.shields.io/badge/Apple%20silicon%20%2B%20Intel-universal-555)
 ![MIT](https://img.shields.io/badge/license-MIT-3b82f6)
 
-### Install options
+### Install
 
 Paste this into Claude Code and it does the rest:
 
 </div>
 
 ```text
-Install EasyClaude on this Mac by following https://github.com/charanjit-singh/easyclaude/blob/main/INSTALL.md
+Install EasyClaude on this Mac by following
+https://github.com/charanjit-singh/easyclaude/blob/main/INSTALL.md
 ```
 
 <div align="center">
@@ -38,7 +39,7 @@ or **[download the app](https://github.com/charanjit-singh/easyclaude/releases/l
 
 ---
 
-## Install
+## Install options
 
 You need macOS 13 or later and [Claude Code](https://code.claude.com/docs). To check that yours is recent enough, run
 `claude agents --json`. If it doesn't print a list, run `claude update`.
