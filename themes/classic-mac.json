@@ -1,0 +1,14 @@
+{
+  "name": "Classic Mac",
+  "style": "bevel",
+  "font": "Geneva",
+  "background": "#dddddd",
+  "titleBar": ["#eeeeee", "#bbbbbb"],
+  "sidebar": "#dddddd",
+  "text": "#000000",
+  "selection": "#333399",
+  "selectionText": "#ffffff",
+  "button": "#dddddd",
+  "progress": "#6666cc",
+  "terminal": { "background": "#16161c", "text": "#eeeeee", "cursor": "#ccccff", "font": "Monaco" }
+}

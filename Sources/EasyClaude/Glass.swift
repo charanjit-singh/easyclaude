@@ -23,26 +23,76 @@ extension View {
     }
 }
 
-/// The single sheet everything sits on: blurred desktop, darkened enough to keep text readable.
-final class BackdropView: NSVisualEffectView {
+/// The single sheet everything sits on. Glass is the blurred desktop, darkened enough to keep text readable;
+/// other themes paint their own colours and picture, with a strip for the title bar.
+final class BackdropView: NSView {
+    private let blur = NSVisualEffectView()
     private let tint = CALayer()
+    private let scene = NSView()
+    private let base = CAGradientLayer()
+    private let picture = CALayer()
+    private let title = CAGradientLayer()
+    /// A softened copy of the picture, shown only behind the session so its detail doesn't fight the text.
+    private let pane = CALayer()
+    private let soft = CALayer()
+    var session = NSRect.zero { didSet { if session != oldValue { needsLayout = true } } }
 
     init() {
         super.init(frame: .zero)
-        material = .hudWindow
-        blendingMode = .behindWindow
-        state = .active
-        wantsLayer = true
+        blur.material = .hudWindow
+        blur.blendingMode = .behindWindow
+        blur.state = .active
+        blur.wantsLayer = true
         tint.backgroundColor = NSColor(srgbRed: 0.04, green: 0.04, blue: 0.055, alpha: 0.76).cgColor
-        layer?.addSublayer(tint)
+        blur.layer?.addSublayer(tint)
+        scene.wantsLayer = true
+        picture.contentsGravity = .resizeAspectFill
+        picture.masksToBounds = true
+        soft.contentsGravity = .resizeAspectFill
+        soft.masksToBounds = true
+        pane.masksToBounds = true
+        pane.addSublayer(soft)
+        for l in [base, picture, pane, title] { scene.layer?.addSublayer(l) }
+        for v in [blur, scene] {
+            v.autoresizingMask = [.width, .height]
+            addSubview(v)
+        }
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ t: Theme) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        blur.isHidden = t.look != .glass
+        scene.isHidden = t.look == .glass
+        Self.paint(base, t.background ?? Fill([Hex("#141418")!]))
+        title.isHidden = t.titleBar == nil
+        if let bar = t.titleBar { Self.paint(title, bar) }
+        let image = t.look == .glass ? nil : t.imageURL.flatMap(Themes.load)
+        picture.contents = image
+        soft.contents = image?.softened(t.blur)
+        pane.cornerRadius = t.look == .flat ? 0 : t.radius(8)
+        CATransaction.commit()
+        needsLayout = true
+    }
+
+    private static func paint(_ l: CAGradientLayer, _ f: Fill) {
+        let c = f.colors.map(\.ns.cgColor)
+        l.colors = c.count == 1 ? c + c : c
+        // Layers here count from the bottom, and themes list colours from the top.
+        l.startPoint = CGPoint(x: 0.5, y: 1)
+        l.endPoint = CGPoint(x: 0.5, y: 0)
+    }
 
     override func layout() {
         super.layout()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        tint.frame = bounds
+        for l in [tint, base, picture] { l.frame = bounds }
+        pane.frame = convert(session, from: nil)
+        soft.frame = CGRect(x: -pane.frame.minX, y: -pane.frame.minY, width: bounds.width, height: bounds.height)
+        let top = safeAreaInsets.top
+        title.frame = CGRect(x: 0, y: bounds.height - top, width: bounds.width, height: top)
         CATransaction.commit()
     }
 }
@@ -51,7 +101,14 @@ final class BackdropView: NSVisualEffectView {
 final class SeamlessSplitView: NSSplitView {
     override var dividerColor: NSColor { .clear }
     override var dividerThickness: CGFloat { 1 }
-    override func drawDivider(in rect: NSRect) {}
+    /// Continues the session's shade over a picture, which would otherwise shine through the gap.
+    var shade: NSColor? { didSet { needsDisplay = true } }
+    override func drawDivider(in rect: NSRect) {
+        guard let shade else { return }
+        shade.setFill()
+        let top = safeAreaInsets.top
+        NSRect(x: rect.minX, y: isFlipped ? max(rect.minY, top) : rect.minY, width: rect.width, height: rect.height - top).fill()
+    }
 }
 
 /// Status dot. The pulse is a Core Animation loop, so it costs the app nothing while it runs.
@@ -109,6 +166,8 @@ struct StatusDot: NSViewRepresentable {
             pulse.animations = [scale, fade]
             pulse.duration = 1.8
             pulse.repeatCount = .infinity
+            // Every frame makes macOS blur the desktop behind the window again, so a slow pulse needs few of them.
+            pulse.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 15, preferred: 12)
             pulse.timingFunction = CAMediaTimingFunction(name: .easeOut)
             ring.add(pulse, forKey: "pulse")
         }

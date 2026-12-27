@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import SwiftTerm
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Keeps the visible terminal filling the pane, so Claude always learns its real width.
 final class PaneView: NSView {
@@ -17,13 +18,52 @@ final class PaneView: NSView {
     override func layout() {
         super.layout()
         fit()
+        needsDisplay = true
+        moved?(convert(screenFrame, to: nil))
     }
+    /// Told where the session's screen is, in window coordinates.
+    var moved: ((NSRect) -> Void)?
     private func fit() {
         for v in subviews {
-            let f = v is WheelView ? bounds : terminalFrame
+            let f = v is LocalProcessTerminalView ? terminalFrame : v is ScanlinesView ? screenFrame : bounds
             if v.frame != f { v.frame = f }
         }
     }
+
+    // MARK: Theme
+
+    var theme = Theme.glass { didSet { needsLayout = true } }
+    /// Over a picture the screen fills the whole side, so there's no bright gap around it.
+    private var fillsPane: Bool { theme.look == .flat && theme.image != nil }
+    private var screenFrame: NSRect {
+        fillsPane ? NSRect(x: 0, y: 0, width: bounds.width, height: bounds.height - safeAreaInsets.top) : terminalFrame.insetBy(dx: -5, dy: -4)
+    }
+
+    /// Themes give the session a screen of its own; on glass it sits straight on the window.
+    override func draw(_ dirty: NSRect) {
+        guard theme.look != .glass else { return }
+        (theme.terminal?.background?.ns ?? .black).setFill()
+        let r = fillsPane ? 0 : theme.radius(8)
+        NSBezierPath(roundedRect: screenFrame, xRadius: r, yRadius: r).fill()
+        guard theme.look == .bevel else { return }
+        paintBevel(screenFrame.insetBy(dx: -2, dy: -2), sunken: true, flipped: false)
+    }
+}
+
+/// The faint lines of an old tube screen. A tiled picture, so it costs nothing to keep up.
+final class ScanlinesView: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        let tile = NSImage(size: NSSize(width: 4, height: 3), flipped: false) { _ in
+            NSColor(white: 0, alpha: 0.28).setFill()
+            NSRect(x: 0, y: 0, width: 4, height: 1).fill()
+            return true
+        }
+        layer?.backgroundColor = NSColor(patternImage: tile).cgColor
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSMenuItemValidation, SidebarActions, LocalProcessTerminalViewDelegate {
@@ -31,6 +71,10 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     let extensions: ExtensionHost
     private let content = PaneView()
     let wheel = WheelView(frame: .zero)
+    private let scanlines = ScanlinesView(frame: .zero)
+    private let backdrop = BackdropView()
+    private let splitView = SeamlessSplitView()
+    private let retroButtons = NSTitlebarAccessoryViewController()
     private var bag = Set<AnyCancellable>()
     private var sidebarPane: NSSplitViewItem?
     private var terminals: [Pane: LocalProcessTerminalView] = [:]
@@ -57,7 +101,6 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         window.delegate = self
 
         let split = NSSplitViewController()
-        let splitView = SeamlessSplitView()
         splitView.isVertical = true
         split.splitView = splitView
         // A plain item, not a "sidebar" one: macOS 26 draws those as a floating card.
@@ -73,7 +116,6 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         split.addSplitViewItem(side)
         split.addSplitViewItem(main)
         split.splitView.autosaveName = "EasyClaudeSplit"
-        let backdrop = BackdropView()
         backdrop.autoresizingMask = [.width, .height]
         backdrop.frame = split.view.bounds
         split.view.addSubview(backdrop, positioned: .below, relativeTo: nil)
@@ -92,8 +134,16 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         window.center()
         window.setFrameAutosaveName("EasyClaudeMain")
 
+        content.moved = { [weak self] in self?.backdrop.session = $0 }
+        content.addSubview(scanlines)
         wheel.frame = content.bounds
         content.addSubview(wheel)
+        let buttons = NSHostingView(rootView: RetroWindowButtons(window: window))
+        buttons.frame.size = NSSize(width: 84, height: 28)
+        retroButtons.view = buttons
+        retroButtons.layoutAttribute = .trailing
+        window.addTitlebarAccessoryViewController(retroButtons)
+        Themes.shared.$current.sink { [weak self] in self?.apply($0) }.store(in: &bag)
         wheel.prepare = { [weak self] in self?.wheelContent() }
         wheel.choose = { [weak self] in self?.choose($0) }
         store.objectWillChange.merge(with: extensions.objectWillChange)
@@ -105,6 +155,49 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     required init?(coder: NSCoder) { fatalError() }
 
     static let background = NSColor(srgbRed: 0.09, green: 0.09, blue: 0.10, alpha: 1)
+
+    // MARK: Themes
+
+    private func apply(_ t: Theme) {
+        backdrop.show(t)
+        content.theme = t
+        splitView.shade = t.look == .flat && t.image != nil ? t.terminal?.background?.ns ?? .black : nil
+        scanlines.isHidden = t.terminal?.scanlines != true
+        window?.appearance = NSAppearance(named: t.titleBar?.isLight == true ? .aqua : .darkAqua)
+        for b in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            window?.standardWindowButton(b)?.isHidden = t.windowButtons != nil
+        }
+        retroButtons.view.isHidden = t.windowButtons == nil // hidden, so that corner still drags the window
+        terminals.values.forEach { style($0, t) }
+    }
+
+    private func style(_ term: LocalProcessTerminalView, _ t: Theme) {
+        let screen = t.terminal
+        term.font = t.terminalFont(fontSize)
+        term.installColors(screen?.colors?.map(\.term) ?? SwiftTerm.Color.terminalAppColors)
+        term.nativeBackgroundColor = t.look == .glass ? Self.background : screen?.background?.solid ?? .black
+        term.backgroundOpacity = 0 // the window or the theme's screen shows through
+        term.nativeForegroundColor = screen?.text?.solid ?? NSColor(white: 0.9, alpha: 1)
+        term.minimumContrastRatio = t.contrast
+        term.caretColor = screen?.cursor?.solid ?? .selectedControlColor
+    }
+
+    @objc func chooseTheme(_ i: NSMenuItem) { Themes.shared.select(i.representedObject as? String ?? "glass") }
+    @objc func openThemes(_ s: Any?) {
+        try? FileManager.default.createDirectory(at: Themes.userFolder, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(Themes.userFolder)
+    }
+    @objc func usePicture(_ s: Any?) {
+        guard let window else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.message = "Choose a picture. EasyClaude keeps its own copy and makes a theme from it."
+        panel.prompt = "Use Picture"
+        panel.beginSheetModal(for: window) { answer in
+            guard answer == .OK, let url = panel.url else { return }
+            do { try Themes.shared.add(picture: url) } catch { NSAlert(error: error).runModal() }
+        }
+    }
 
     // The system .toggleSidebar item only shows in full-size-content windows, so use our own.
     private static let sidebarItem = NSToolbarItem.Identifier("sidebar")
@@ -180,9 +273,9 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     private func show(_ pane: Pane) {
         guard let term = terminals[pane] else { return }
         if term.superview !== content {
-            content.subviews.filter { $0 !== wheel }.forEach { $0.removeFromSuperview() }
+            content.subviews.filter { $0 is LocalProcessTerminalView }.forEach { $0.removeFromSuperview() }
             term.frame = content.terminalFrame
-            content.addSubview(term, positioned: .below, relativeTo: wheel)
+            content.addSubview(term, positioned: .below, relativeTo: scanlines)
         }
         window?.makeFirstResponder(term)
         store.selection = pane
@@ -204,10 +297,7 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     private func launch(_ pane: Pane, _ command: String?, arg: String = "", extra: [String] = [], cwd: String?, login: Bool = true) {
         let term = LocalProcessTerminalView(frame: content.terminalFrame)
         term.processDelegate = self
-        term.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
-        term.nativeBackgroundColor = Self.background
-        term.backgroundOpacity = 0 // the window's glass shows through
-        term.nativeForegroundColor = NSColor(white: 0.9, alpha: 1)
+        style(term, Themes.shared.current)
         term.optionAsMetaKey = true
         terminals[pane] = term
         store.opened.insert(pane)
@@ -334,7 +424,8 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
 
     private func wheelContent() -> WheelContent? {
         guard palette == nil, let term = terminals[store.selection], let config = extensions.wheel?.config else { return nil }
-        let text = screen(term), answers = Question.answers(in: text)
+        // Just the visible rows: the whole scrollback can be long, and this runs as the wheel opens.
+        let text = term.visibleRowsText(0..<500).joined(separator: "\n"), answers = Question.answers(in: text)
         var group = Agent.Group.done, name = "Claude"
         if case .agent(let id) = store.selection, let a = store.agent(id) {
             (group, name) = (a.group, a.title)
@@ -454,6 +545,12 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
             }
         }
         command("Toggle Sidebar", "sidebar.left", "⌘B") { [weak self] in self?.flipSidebar(nil) }
+        for t in Themes.shared.all where t.id != Themes.shared.current.id {
+            items.append(PaletteItem(id: "theme/\(t.id)", title: t.name, detail: "Theme", icon: "paintpalette", whenTyped: true,
+                                     run: { Themes.shared.select(t.id) }))
+        }
+        items.append(PaletteItem(id: "theme/picture", title: "Use a Picture as Background…", detail: "Theme", icon: "photo", whenTyped: true,
+                                 run: { [weak self] in self?.usePicture(nil) }))
         for e in extensions.enabled {
             for option in (extensions.output[e.id]?.items ?? []).flatMap({ $0.options ?? [] }).flatMap(\.choices)
             where option.active != true {
@@ -517,7 +614,7 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     private func setFont(_ size: Double) {
         fontSize = min(max(size, 8), 32)
         UserDefaults.standard.set(fontSize, forKey: "fontSize")
-        terminals.values.forEach { $0.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular) }
+        terminals.values.forEach { $0.font = Themes.shared.current.terminalFont(fontSize) }
     }
 
     // MARK: Terminal delegate
@@ -626,6 +723,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(view, "Toggle Sidebar", #selector(MainController.flipSidebar), "b", target: main)
         add(view, "Bigger", #selector(MainController.bigger), "=", target: main)
         add(view, "Smaller", #selector(MainController.smaller), "-", target: main)
+        view.addItem(.separator())
+        let themes = NSMenu(title: "Theme")
+        themes.delegate = self
+        view.addItem(withTitle: "Theme", action: nil, keyEquivalent: "").submenu = themes
 
         let agents = menu("Agents")
         add(agents, "Search…", #selector(MainController.search), "k", target: main)
@@ -649,6 +750,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The Extensions menu is rebuilt each time it opens, so it always matches the folder.
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        if menu.title == "Theme" { return listThemes(menu) }
         for e in extensions.all {
             let i = menu.addItem(withTitle: e.id, action: #selector(toggleExtension(_:)), keyEquivalent: "")
             i.target = self
@@ -663,6 +765,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(withTitle: "Open Extensions Folder", action: #selector(openExtensions), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Reload Extensions", action: #selector(reloadExtensions), keyEquivalent: "").target = self
+    }
+    private func listThemes(_ menu: NSMenu) {
+        let themes = Themes.shared
+        themes.reload()
+        for t in themes.all {
+            let i = menu.addItem(withTitle: t.name, action: #selector(MainController.chooseTheme(_:)), keyEquivalent: "")
+            i.target = main
+            i.representedObject = t.id
+            i.state = t.id == themes.current.id ? .on : .off
+            if t.id == "glass" { menu.addItem(.separator()) }
+        }
+        for e in themes.errors { menu.addItem(withTitle: "⚠️ " + e, action: nil, keyEquivalent: "") }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Use a Picture…", action: #selector(MainController.usePicture(_:)), keyEquivalent: "").target = main
+        menu.addItem(withTitle: "Open Themes Folder", action: #selector(MainController.openThemes(_:)), keyEquivalent: "").target = main
     }
     @objc private func toggleExtension(_ i: NSMenuItem) { extensions.toggle(i.title) }
     @objc private func editSettings(_ i: NSMenuItem) {

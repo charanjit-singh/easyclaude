@@ -1,0 +1,16 @@
+{
+  "name": "Windows XP",
+  "style": "glossy",
+  "font": "Tahoma",
+  "windowButtons": "xp",
+  "image": "hills.jpg",
+  "background": "#5a8fe0",
+  "titleBar": ["#3a8cff", "#0a58e8", "#0a4fd8", "#0842b8"],
+  "sidebar": ["#7ba2e7", "#6375d6"],
+  "text": "#ffffff",
+  "selection": ["#316ac5", "#24509c"],
+  "button": ["#5cb85c", "#3c9a3c", "#2e8b2e"],
+  "progress": "#5fe05f",
+  "corners": 6,
+  "terminal": { "background": "#000000c4", "text": "#ececec", "cursor": "#ffffff", "font": "Menlo" }
+}

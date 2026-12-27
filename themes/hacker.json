@@ -1,0 +1,18 @@
+{
+  "name": "Hacker",
+  "font": "Monaco",
+  "background": "#020a04",
+  "titleBar": "#031006",
+  "sidebar": "#031006",
+  "text": "#39ff6a",
+  "selection": "#39ff6a",
+  "selectionText": "#021005",
+  "button": "#06200d",
+  "progress": "#39ff6a",
+  "corners": 0,
+  "terminal": {
+    "background": "#020a04", "text": "#4dff7c", "cursor": "#39ff6a", "font": "Monaco", "scanlines": true,
+    "colors": ["#04140a", "#ff6b5e", "#39ff6a", "#d8ff5e", "#3fd0a0", "#9dffb0", "#5effc8", "#b8ffc8",
+               "#2f8048", "#ff9187", "#7dff9c", "#ecff9a", "#74e8c0", "#c4ffd0", "#9affe0", "#eafff0"]
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "Synthwave",
+  "font": "Avenir Next",
+  "image": "synthwave.jpg",
+  "background": "#1a0b33",
+  "titleBar": "#16082ecc",
+  "sidebar": ["#1b0a38d9", "#3a0f4fd9"],
+  "text": "#ffd9f7",
+  "selection": ["#ff2e97", "#c21fb0"],
+  "selectionText": "#ffffff",
+  "button": "#ff2e9740",
+  "progress": "#2de2e6",
+  "corners": 8,
+  "terminal": {
+    "background": "#0f0420c4", "text": "#f5e6ff", "cursor": "#ff2e97",
+    "colors": ["#241040", "#ff4f7b", "#5cffb1", "#ffd166", "#6ea8ff", "#ff7edb", "#2de2e6", "#e8d9ff",
+               "#7d63a8", "#ff86a4", "#9bffd0", "#ffe39b", "#a3c8ff", "#ffb0ea", "#8ff3f5", "#ffffff"]
+  }
+}

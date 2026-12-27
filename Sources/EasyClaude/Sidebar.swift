@@ -14,6 +14,8 @@ struct Sidebar: View {
     @ObservedObject var store: Store
     let extensions: ExtensionHost
     weak var actions: SidebarActions?
+    @ObservedObject private var themes = Themes.shared
+    private var theme: Theme { themes.current }
     @Namespace private var glass
 
     var body: some View {
@@ -23,11 +25,11 @@ struct Sidebar: View {
                     Button { actions?.showPalette() } label: {
                         HStack(spacing: 7) {
                             Image(systemName: "magnifyingglass").font(.system(size: 11)).frame(width: 16)
-                            Text("Search").font(.system(size: 13))
+                            Text("Search").font(theme.font(13))
                             Spacer()
-                            Text("⌘K").font(.system(size: 11)).opacity(0.7)
+                            Text("⌘K").font(theme.font(11)).opacity(0.7)
                         }
-                        .foregroundColor(.white.opacity(0.5))
+                        .foregroundColor(theme.ink.opacity(theme.faint(0.5)))
                         .padding(.leading, 9).padding(.trailing, 10)
                         .frame(height: 30)
                         .contentShape(Rectangle())
@@ -59,7 +61,7 @@ struct Sidebar: View {
                 LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 18)
             })
             if let e = store.error {
-                Text(e).font(.system(size: 11)).foregroundColor(.orange).padding(.horizontal, 18).padding(.bottom, 8)
+                Text(e).font(theme.font(11)).foregroundColor(.orange).padding(.horizontal, 18).padding(.bottom, 8)
             }
             ExtensionsPanel(host: extensions)
             HStack(spacing: 8) {
@@ -68,18 +70,22 @@ struct Sidebar: View {
             }
             .padding(12)
         }
+        .background { if let fill = theme.sidebar { Rectangle().fill(fill.ui) } }
+        .foregroundColor(theme.look == .glass ? nil : theme.ink)
+        .environment(\.colorScheme, theme.scheme)
     }
 
     private func footerButton(_ title: String, _ icon: String, _ help: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: icon)
-                .font(.system(size: 12, weight: .medium))
+                .font(theme.font(12, .medium))
+                .foregroundColor(theme.look == .glass ? nil : theme.buttonInk)
                 .frame(maxWidth: .infinity)
                 .frame(height: 28)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .glass(cornerRadius: 14, interactive: true)
+        .themedButton(14)
         .help(help)
     }
 
@@ -147,6 +153,7 @@ private struct GroupHeader: View {
     let collapsed: Bool
     let toggle: () -> Void
     @State private var hover = false
+    @ObservedObject private var themes = Themes.shared
 
     var body: some View {
         Button(action: toggle) {
@@ -159,8 +166,8 @@ private struct GroupHeader: View {
                 Spacer()
                 if collapsed { Text("\(count)").monospacedDigit() }
             }
-            .font(.system(size: 11, weight: .medium))
-            .foregroundColor(.white.opacity(hover ? 0.6 : 0.38))
+            .font(themes.current.font(11, .medium))
+            .foregroundColor(themes.current.ink.opacity(themes.current.faint(hover ? 0.6 : 0.38)))
             .padding(.leading, 9)
             .padding(.trailing, 10)
             .padding(.top, 14)
@@ -186,19 +193,22 @@ private struct Row: View {
     let onButton: () -> Void
     let onOpen: () -> Void
     @State private var hover = false
+    @ObservedObject private var themes = Themes.shared
+    private var theme: Theme { themes.current }
+    private var ink: Color { selected ? theme.selectedInk : theme.ink }
 
     private var brightness: Double { selected || hover || group == .needsYou ? 1 : group == .done ? 0.55 : 0.8 }
 
     var body: some View {
         HStack(spacing: 7) {
             Group {
-                if let icon { Image(systemName: icon).font(.system(size: 11)).foregroundColor(.white.opacity(0.7)) }
+                if let icon { Image(systemName: icon).font(.system(size: 11)).foregroundColor(ink.opacity(theme.faint(0.7))) }
                 if let group { StatusDot(group: group) }
             }
             .frame(width: 16, height: 16)
             Text(title)
-                .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                .foregroundColor(.white.opacity(brightness))
+                .font(theme.font(13, selected ? .semibold : .regular))
+                .foregroundColor(ink.opacity(theme.look == .glass ? brightness : max(brightness, 0.75)))
                 .lineLimit(1)
                 .layoutPriority(1)
             Spacer(minLength: 6)
@@ -208,13 +218,13 @@ private struct Row: View {
                         .frame(width: 20, height: 20).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .foregroundColor(.white.opacity(0.6))
+                .foregroundColor(ink.opacity(theme.faint(0.6)))
                 .help(buttonHelp)
                 .accessibilityLabel(buttonHelp)
             } else if let detail, detail != title {
                 // Show the folder whole or not at all.
                 ViewThatFits(in: .horizontal) {
-                    Text(detail).font(.system(size: 11)).foregroundColor(.white.opacity(0.3)).fixedSize()
+                    Text(detail).font(theme.font(11)).foregroundColor(ink.opacity(theme.faint(0.3))).fixedSize()
                     Color.clear.frame(width: 0, height: 0)
                 }
             }
@@ -224,9 +234,9 @@ private struct Row: View {
         .frame(height: 30)
         .background {
             if selected {
-                Color.clear.glass(cornerRadius: 10).matchedGeometryEffect(id: "selection", in: glass)
+                Color.clear.themedSelection(10).matchedGeometryEffect(id: "selection", in: glass)
             } else if hover {
-                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.05))
+                RoundedRectangle(cornerRadius: theme.radius(10), style: .continuous).fill(theme.ink.opacity(0.07))
             }
         }
         .contentShape(Rectangle())

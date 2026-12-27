@@ -1,0 +1,14 @@
+{
+  "name": "Cosy Night",
+  "font": "Avenir Next",
+  "image": "cosy-night.jpg",
+  "background": "#0d1a30",
+  "titleBar": "#0a1428b0",
+  "sidebar": "#0a1428b8",
+  "text": "#f3ead8",
+  "selection": "#ffb85c38",
+  "button": "#ffb85c2b",
+  "progress": "#ffb85c",
+  "corners": 10,
+  "terminal": { "background": "#081020b8", "text": "#efe8dc", "cursor": "#ffb85c" }
+}

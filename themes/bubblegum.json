@@ -1,0 +1,18 @@
+{
+  "name": "Bubblegum",
+  "font": "Chalkboard SE",
+  "background": ["#ffb3dc", "#c9a8ff"],
+  "titleBar": "#ffd3ec",
+  "sidebar": ["#ffe3f3", "#e9dcff"],
+  "text": "#6b2464",
+  "selection": ["#ff7ac0", "#e85fb4"],
+  "selectionText": "#ffffff",
+  "button": "#ffffffb0",
+  "progress": "#ff5fb0",
+  "corners": 14,
+  "terminal": {
+    "background": "#35143c", "text": "#ffeaf8", "cursor": "#ff7ac0",
+    "colors": ["#4a2052", "#ff7a90", "#8ff0b8", "#ffe07a", "#9ab8ff", "#ff9ae0", "#8fe8ff", "#ffeaf8",
+               "#a070a8", "#ffa0b0", "#b8ffd4", "#fff0b0", "#c0d4ff", "#ffc4ee", "#c0f4ff", "#ffffff"]
+  }
+}

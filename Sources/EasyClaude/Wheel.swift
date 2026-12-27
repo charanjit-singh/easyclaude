@@ -90,6 +90,9 @@ final class WheelModel: ObservableObject {
     var hub: CGFloat { 64 * scale }
     var ring: CGFloat { 122 * scale }
 
+    /// Only this much is drawn, not the whole pane. The extra leaves room for the bounce.
+    var area: CGSize { CGSize(width: radius * 2 + 60, height: radius * 2 + 50) }
+
     func angle(_ i: Int) -> CGFloat { CGFloat(i) / CGFloat(max(content.items.count, 1)) * 2 * .pi }
     func centre(in size: CGSize) -> CGPoint {
         CGPoint(x: onRight ? size.width - radius - 28 : radius + 28, y: size.height / 2)
@@ -116,11 +119,11 @@ final class WheelModel: ObservableObject {
         } else {
             for _ in 0..<4 {
                 let h = dt / 4
-                let (k, c): (CGFloat, CGFloat) = isOpen ? (190, 20) : (260, 32)
+                let (k, c): (CGFloat, CGFloat) = isOpen ? (320, 27) : (420, 41)
                 openSpeed += ((isOpen ? 1 : 0) - openness) * k * h - openSpeed * c * h
                 openness += openSpeed * h
-                speed.dx += (goal.x - drop.x) * 210 * h - speed.dx * 19 * h
-                speed.dy += (goal.y - drop.y) * 210 * h - speed.dy * 19 * h
+                speed.dx += (goal.x - drop.x) * 520 * h - speed.dx * 32 * h
+                speed.dy += (goal.y - drop.y) * 520 * h - speed.dy * 32 * h
                 drop.x += speed.dx * h
                 drop.y += speed.dy * h
             }
@@ -141,8 +144,9 @@ struct WheelDrawing: View {
 
     var body: some View {
         TimelineView(.animation(paused: !model.animating)) { time in
-            GeometryReader { g in frame(g.size, time.date) }
+            frame(model.area, time.date).frame(width: model.area.width, height: model.area.height)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: model.onRight ? .trailing : .leading)
     }
 
     /// Everything at one moment. `advance` is off when rendering a still.
@@ -151,9 +155,8 @@ struct WheelDrawing: View {
         let e = max(model.openness, 0), home = model.centre(in: size)
         let edge = CGPoint(x: model.onRight ? size.width - 6 : 6, y: size.height / 2)
         let c = CGPoint(x: edge.x + (home.x - edge.x) * e, y: edge.y)
-        let r = model.radius * e
+        // No live glass here: it re-blurs whenever the terminal behind it changes, which stutters while Claude works.
         return ZStack {
-            if e > 0.05 { Color.clear.frame(width: r * 2, height: r * 2).glass(cornerRadius: r).position(c) }
             Canvas { ctx, _ in draw(&ctx, c, edge, e) }
             hubText.frame(width: model.hub * 1.7).position(c).opacity(Double(ramp(e, 0.75, 1)))
         }
@@ -188,16 +191,19 @@ struct WheelDrawing: View {
 
         // Blurring shapes together and keeping only what is dense enough makes them merge like liquid.
         let pull = 1 - ramp(e, 0.35, 0.95)
-        ctx.drawLayer { l in
-            l.addFilter(.alphaThreshold(min: 0.5, color: Color(red: 0.075, green: 0.075, blue: 0.095).opacity(0.74)))
-            l.addFilter(.blur(radius: 1 + 13 * pull))
-            l.drawLayer { m in
-                m.fill(body, with: .color(.white))
-                if pull > 0 {
+        let fill = Color(red: 0.075, green: 0.075, blue: 0.095).opacity(0.95)
+        if pull > 0 {
+            ctx.drawLayer { l in
+                l.addFilter(.alphaThreshold(min: 0.5, color: fill))
+                l.addFilter(.blur(radius: 1 + 13 * pull))
+                l.drawLayer { m in
+                    m.fill(body, with: .color(.white))
                     m.fill(circle(edge, 30 * pull), with: .color(.white))
                     m.fill(circle(CGPoint(x: (edge.x + c.x) / 2, y: c.y), 22 * pull), with: .color(.white))
                 }
             }
+        } else {
+            ctx.fill(body, with: .color(fill))
         }
         let settled = ramp(e, 0.7, 1)
         ctx.stroke(body, with: .color(.white.opacity(0.16 * settled)), lineWidth: 1)
@@ -215,8 +221,8 @@ struct WheelDrawing: View {
             l.drawLayer { m in
                 m.fill(circle(c, model.hub * min(e, 1) + 3 * s), with: .color(.white))
                 m.fill(circle(p, (30 + 21 * out) * s), with: .color(.white))
-                m.fill(circle(behind(0.03), (24 + 14 * out) * s), with: .color(.white))
-                m.fill(circle(behind(0.055), 24 * s), with: .color(.white))
+                m.fill(circle(behind(0.022), (24 + 14 * out) * s), with: .color(.white))
+                m.fill(circle(behind(0.04), 24 * s), with: .color(.white))
             }
         }
         ctx.drawLayer { l in
@@ -359,7 +365,7 @@ final class WheelView: NSView {
         let held = e.modifierFlags.intersection([.command, .option, .control, .shift]) == key
         pending?.invalidate()
         if held, mode == .closed, !isHidden {
-            pending = Timer.scheduledTimer(withTimeInterval: 0.22, repeats: false) { [weak self] _ in
+            pending = Timer.scheduledTimer(withTimeInterval: 0.16, repeats: false) { [weak self] _ in
                 if NSEvent.pressedMouseButtons == 0 { self?.begin(.holding) }
             }
         } else if !held, mode == .holding, NSEvent.pressedMouseButtons == 0 {

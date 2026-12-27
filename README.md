@@ -87,7 +87,13 @@ Orange needs you, blue is working, green is done. **Next** walks you through eve
 
 <img src="assets/search.png" width="100%" alt="Search window listing agents and commands with their shortcuts">
 
-### Reply with a flick
+### Make it yours
+
+![EasyClaude in six themes: Windows 95, Windows XP, Synthwave, Hacker, Cosy Night and Bubblegum](assets/themes.png)
+
+Ten themes come with the app, from Liquid Glass to Windows 95 with its grey bevels and chunky progress bars. **View > Theme > Use a Picture…** turns any photo into a theme, and a theme is just a small file, so you can [make your own](docs/THEMES.md).
+
+## Reply with a flick
 
 Hold <kbd>⌥</kbd>, move towards a choice, let go. The wheel offers Claude's own answers when it asks something, and handy next
 steps when it's working or done. [Make it yours](docs/EXTENSIONS.md#the-quick-wheel).
@@ -155,7 +161,7 @@ where you trust the project, because Claude will then run commands and edit file
 
 ## How it works
 
-About two and a half thousand lines of Swift, with [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) as the terminal.
+About three thousand lines of Swift, with [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) as the terminal.
 
 - The sidebar reads `claude agents --json` every few seconds.
 - Opening an agent runs `claude attach <id>`, so closing the pane only detaches.
@@ -170,14 +176,14 @@ Run the app with invented agents instead of your own:
 
 ```sh
 swift build -c release
-EASYCLAUDE_CLI="$PWD/scripts/demo-claude" EASYCLAUDE_EXTENSIONS="$PWD/scripts/demo-extensions" .build/release/EasyClaude
+EASYCLAUDE_CLI="$PWD/scripts/demo-claude" EASYCLAUDE_EXTENSIONS="$PWD/scripts/demo-extensions" EASYCLAUDE_THEMES="$PWD/themes" .build/release/EasyClaude
 ```
 
 Issues and pull requests are welcome. If you change how something looks, run `./scripts/screenshots.sh` to retake the
-pictures on this page, or `./scripts/compose.sh` to change only their crops and backgrounds. Both use the demo agents,
+pictures on this page, `./scripts/theme-shots.sh` for the themes, or `./scripts/compose.sh` to change only crops and backgrounds. They all use the demo agents,
 so your own sessions stay private.
 
 ## License
 
 [MIT](LICENSE). EasyClaude is an independent project and isn't affiliated with or endorsed by Anthropic.
-Claude is a trademark of Anthropic.
+Claude is a trademark of Anthropic. Windows is a trademark of Microsoft; the themes are original tributes that use none of its artwork.

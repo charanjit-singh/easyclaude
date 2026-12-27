@@ -30,6 +30,129 @@ private enum FullWidth {
     }
 }
 
+/// A Touch Bar button that wears the current theme. On Glass it's a normal system button.
+final class BarButton: NSButton {
+    enum Role { case normal, selected, alert, danger }
+    private var role = Role.normal
+    private var dot: NSColor?
+    private var theme: Theme { Themes.shared.current }
+
+    func show(_ text: String, _ role: Role = .normal, dot: NSColor? = nil, bold: Bool = false, glass: NSColor? = nil) {
+        self.role = role
+        self.dot = dot
+        let themed = theme.look != .glass
+        isBordered = !themed
+        bezelColor = themed ? nil : glass
+        let size: CGFloat = 14
+        var font = NSFont.systemFont(ofSize: size, weight: bold ? .bold : .regular)
+        if themed, let f = theme.font.flatMap({ NSFont(name: $0, size: size) }) { font = bold ? NSFontManager.shared.convert(f, toHaveTrait: .boldFontMask) : f }
+        let ink = !themed ? .white : inkColor
+        let title = NSMutableAttributedString()
+        if themed, let dot { title.append(NSAttributedString(string: "● ", attributes: [.foregroundColor: dot, .font: NSFont.systemFont(ofSize: 11), .baselineOffset: 1])) }
+        title.append(NSAttributedString(string: text, attributes: [.foregroundColor: isEnabled ? ink : ink.withAlphaComponent(0.45), .font: font]))
+        if attributedTitle != title { attributedTitle = title }
+        contentTintColor = themed ? ink : nil
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
+    }
+
+    private var inkColor: NSColor {
+        switch role {
+        case .normal: return (theme.buttonText ?? theme.text)?.ns ?? .white
+        case .selected: return (theme.selectionText ?? theme.text)?.ns ?? .white
+        case .alert, .danger: return .white
+        }
+    }
+
+    override var intrinsicContentSize: NSSize {
+        if isBordered { return super.intrinsicContentSize }
+        return NSSize(width: max(ceil(attributedTitle.size().width) + 26, 44), height: 30)
+    }
+    /// The Touch Bar blends vibrant views with what's behind them, which washes out a theme's colours.
+    override var allowsVibrancy: Bool { isBordered && super.allowsVibrancy }
+    override var wantsUpdateLayer: Bool { isBordered && super.wantsUpdateLayer }
+
+    override func draw(_ dirty: NSRect) {
+        if !isBordered { paint() }
+        super.draw(dirty)
+    }
+
+    private func paint() {
+        let t = theme, r = bounds, corner = t.radius(7)
+        let path = NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: corner, yRadius: corner)
+        let faint = Fill([Hex(t.scheme == .light ? "#00000018" : "#ffffff22")!])
+        // Over a picture, a dark base keeps the names readable.
+        if t.image != nil, role == .normal { NSColor(white: 0, alpha: 0.45).setFill(); path.fill() }
+        switch role {
+        case .normal: (t.button ?? faint).paint(in: path, flipped: isFlipped)
+        case .selected: (t.selection ?? faint).paint(in: path, flipped: isFlipped)
+        case .alert: NSColor(srgbRed: 0.86, green: 0.43, blue: 0, alpha: 1).setFill(); path.fill()
+        case .danger: NSColor(srgbRed: 0.78, green: 0.13, blue: 0.13, alpha: 1).setFill(); path.fill()
+        }
+        switch t.look {
+        case .bevel: paintBevel(r, sunken: role == .selected || isHighlighted, flipped: isFlipped)
+        case .glossy:
+            NSGradient(colors: [NSColor(white: 1, alpha: 0.42), NSColor(white: 1, alpha: 0.04)])?
+                .draw(in: NSBezierPath(roundedRect: NSRect(x: 1, y: isFlipped ? 1 : r.midY, width: r.width - 2, height: r.height / 2 - 1), xRadius: corner, yRadius: corner), angle: isFlipped ? 90 : -90)
+        default:
+            inkColor.withAlphaComponent(0.25).setStroke()
+            path.stroke()
+        }
+        if isHighlighted { NSColor(white: 0, alpha: 0.25).setFill(); path.fill() }
+    }
+}
+
+final class BarLabel: NSTextField {
+    override var allowsVibrancy: Bool { Themes.shared.current.look == .glass && super.allowsVibrancy }
+}
+
+/// What the buttons sit on: black like the bar itself on Glass, otherwise the theme's colours or a strip of its picture.
+final class BarBackground: NSView {
+    private let base = CAGradientLayer()
+    private let picture = CALayer()
+
+    init(_ row: NSView) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        base.startPoint = CGPoint(x: 0.5, y: 1)
+        base.endPoint = CGPoint(x: 0.5, y: 0)
+        picture.contentsGravity = .resizeAspectFill
+        picture.masksToBounds = true
+        layer?.addSublayer(base)
+        layer?.addSublayer(picture)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        inset = [row.leadingAnchor.constraint(equalTo: leadingAnchor), trailingAnchor.constraint(equalTo: row.trailingAnchor)]
+        NSLayoutConstraint.activate(inset + [row.topAnchor.constraint(equalTo: topAnchor), row.bottomAnchor.constraint(equalTo: bottomAnchor)])
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    private var inset: [NSLayoutConstraint] = []
+
+    func show(_ t: Theme) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let glass = t.look == .glass
+        // The Touch Bar's own appearance greys out text drawn over colour.
+        appearance = glass ? nil : NSAppearance(named: .darkAqua)
+        let c = (t.sidebar ?? t.background)?.colors.map(\.solid.cgColor) ?? [NSColor.black.cgColor]
+        base.colors = c.count == 1 ? c + c : c
+        base.isHidden = glass
+        picture.contents = glass ? nil : t.imageURL.flatMap(Themes.load)
+        layer?.cornerRadius = glass ? 0 : t.radius(6)
+        inset.forEach { $0.constant = glass ? 0 : 6 }
+        CATransaction.commit()
+    }
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        base.frame = bounds
+        picture.frame = bounds
+        CATransaction.commit()
+    }
+}
+
 /// Fades its content when idle. The touch that wakes it never presses the button underneath.
 final class FadingView: NSView {
     private let idleDelay: TimeInterval = 10
@@ -92,19 +215,19 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     private static let itemID = NSTouchBarItem.Identifier("com.cjsingh.easyclaude.all")
     private let store: Store
     private let extensions: ExtensionHost
-    private let info = NSTextField(labelWithString: "")
+    private let info = BarLabel(labelWithString: "")
     private let open: (Pane) -> Void
     private let send: (String) -> Void
     private var bag = Set<AnyCancellable>()
 
-    private lazy var homeButton = NSButton(title: "Agents", target: self, action: #selector(goHome))
-    private lazy var nextButton = NSButton(title: "Next", target: self, action: #selector(goNext))
-    private lazy var keysButton = NSButton(title: "", target: self, action: #selector(toggleKeys))
+    private lazy var homeButton = BarButton(title: "Agents", target: self, action: #selector(goHome))
+    private lazy var nextButton = BarButton(title: "Next", target: self, action: #selector(goNext))
+    private lazy var keysButton = BarButton(title: "", target: self, action: #selector(toggleKeys))
     private let chips = NSStackView()
     private let scroll = NSScrollView()
     private let keys = NSStackView()
-    private lazy var alertButton = NSButton(title: "", target: self, action: #selector(jumpToAlert))
-    private lazy var dismissButton = NSButton(title: "Later", target: self, action: #selector(dismissAlert))
+    private lazy var alertButton = BarButton(title: "", target: self, action: #selector(jumpToAlert))
+    private lazy var dismissButton = BarButton(title: "Later", target: self, action: #selector(dismissAlert))
     private var alertID: String?
     private var alertTimer: Timer?
     private var showingKeys = false
@@ -114,6 +237,8 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     private var lastWorking: Set<String> = []
     private(set) var fading: FadingView!
     private var bar: NSTouchBar!
+    private var background: BarBackground!
+    private var alertText = ""
 
     init(store: Store, extensions: ExtensionHost, open: @escaping (Pane) -> Void, send: @escaping (String) -> Void) {
         self.store = store
@@ -128,15 +253,13 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         scroll.hasHorizontalScroller = false
         scroll.setContentHuggingPriority(.init(1), for: .horizontal)
         for (i, key) in quickKeys.enumerated() {
-            let b = NSButton(title: key.label, target: self, action: #selector(sendKey(_:)))
+            let b = BarButton(title: key.label, target: self, action: #selector(sendKey(_:)))
             b.tag = i
-            if key.label == "Interrupt" { b.bezelColor = .systemRed }
             keys.addArrangedSubview(b)
         }
         keys.spacing = 6
         keys.distribution = .fillEqually
         keysButton.imagePosition = .imageOnly
-        alertButton.bezelColor = .systemOrange
         alertButton.setContentHuggingPriority(.init(1), for: .horizontal)
 
         let row = NSStackView(views: [homeButton, nextButton, scroll, keys, info, keysButton, alertButton, dismissButton])
@@ -148,7 +271,8 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             b.setContentHuggingPriority(.required, for: .horizontal)
             b.setContentCompressionResistancePriority(.required, for: .horizontal)
         }
-        fading = FadingView(row)
+        background = BarBackground(row)
+        fading = FadingView(background)
         fading.buddy.mayPlay = { [weak self] in Store.buddy && NSApp.isActive
             && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && self?.alertID == nil }
         fading.buddy.working = { store.agents.filter { $0.group == .working }.count }
@@ -167,6 +291,13 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             .store(in: &bag)
         NotificationCenter.default.publisher(for: NSScrollView.didLiveScrollNotification, object: scroll)
             .sink { [weak self] _ in self?.fading.wake() }
+            .store(in: &bag)
+        Themes.shared.$current.receive(on: RunLoop.main)
+            .sink { [weak self] t in
+                self?.background.show(t)
+                self?.fading.wake()
+                self?.render()
+            }
             .store(in: &bag)
         render()
     }
@@ -218,32 +349,40 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         lastSelection = store.selection
         keysButton.image = NSImage(systemSymbolName: showingKeys ? "xmark" : "keyboard",
                                    accessibilityDescription: showingKeys ? "Hide keys" : "Show keys")
-        homeButton.bezelColor = store.selection == .home ? .controlAccentColor : nil
+        let theme = Themes.shared.current
+        info.textColor = theme.look == .glass ? .secondaryLabelColor : theme.text?.ns ?? .white
+        // A strip of the picture behind plain text would make it hard to read.
+        info.drawsBackground = theme.image != nil && theme.look != .glass
+        info.backgroundColor = NSColor(white: 0, alpha: 0.55)
+        keysButton.show("")
+        dismissButton.show("Later")
+        alertButton.show(alertText, .alert, bold: true, glass: .systemOrange)
+        for (b, key) in zip(keys.arrangedSubviews, quickKeys) {
+            let stop = key.label == "Interrupt"
+            (b as? BarButton)?.show(key.label, stop ? .danger : .normal, glass: stop ? .systemRed : nil)
+        }
+        homeButton.show("Agents", store.selection == .home ? .selected : .normal, glass: store.selection == .home ? .controlAccentColor : nil)
         let waiting = store.needsYouCount
-        nextButton.title = waiting > 0 ? "Next (\(waiting))" : "Next"
         nextButton.isEnabled = waiting > 0
-        nextButton.bezelColor = waiting > 0 ? .systemOrange : nil
+        nextButton.show(waiting > 0 ? "Next (\(waiting))" : "Next", waiting > 0 ? .alert : .normal, glass: waiting > 0 ? .systemOrange : nil)
 
         // Reuse buttons in place, so a refresh never cancels a touch or resets scrolling.
         let ids = list.map(\.key)
         if ids != chipIDs {
             while chips.arrangedSubviews.count > ids.count { chips.arrangedSubviews.last?.removeFromSuperview() }
             while chips.arrangedSubviews.count < ids.count {
-                chips.addArrangedSubview(NSButton(title: "", target: self, action: #selector(tapChip(_:))))
+                chips.addArrangedSubview(BarButton(title: "", target: self, action: #selector(tapChip(_:))))
             }
             chipIDs = ids
         }
         for (i, agent) in list.enumerated() {
-            guard let b = chips.arrangedSubviews[i] as? NSButton else { continue }
+            guard let b = chips.arrangedSubviews[i] as? BarButton else { continue }
             let name = agent.title.count > 16 ? agent.title.prefix(15) + "…" : agent.title[...]
             let selected = store.selection == .agent(agent.key)
             b.tag = i
-            b.attributedTitle = NSAttributedString(string: (selected ? "▸ " : "") + name, attributes: [
-                .foregroundColor: NSColor.white,
-                .font: NSFont.systemFont(ofSize: 14, weight: selected ? .bold : .regular),
-            ])
             let dimmed = agent.group.color.blended(withFraction: 0.45, of: .black)
-            b.bezelColor = selected ? agent.group.color : dimmed
+            b.show((selected && theme.look == .glass ? "▸ " : "") + name, selected ? .selected : .normal, dot: agent.group.color,
+                   bold: selected, glass: selected ? agent.group.color : dimmed)
         }
         chips.setFrameSize(NSSize(width: chips.fittingSize.width, height: 30))
     }
@@ -253,8 +392,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     /// Takes over the bar, even while another app is in front, then gives it back.
     func showAlert(_ agent: Agent) {
         alertID = agent.key
-        alertButton.attributedTitle = NSAttributedString(string: "\(agent.title) needs you  ·  Jump", attributes: [
-            .foregroundColor: NSColor.white, .font: NSFont.systemFont(ofSize: 15, weight: .semibold)])
+        alertText = "\(agent.title) needs you  ·  Jump"
         fading.wake()
         if FullWidth.available, !NSApp.isActive { FullWidth.show(bar) }
         startAlertTimer()

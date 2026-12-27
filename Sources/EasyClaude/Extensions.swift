@@ -186,12 +186,14 @@ final class ExtensionHost: ObservableObject {
 /// Extension output at the foot of the sidebar.
 struct ExtensionsPanel: View {
     @ObservedObject var host: ExtensionHost
+    @ObservedObject private var themes = Themes.shared
+    private var theme: Theme { themes.current }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             ForEach(host.enabled) { e in
                 if let error = host.errors[e.id] {
-                    Text("\(e.id): \(error)").font(.system(size: 11)).foregroundColor(.orange).lineLimit(2)
+                    Text("\(e.id): \(error)").font(theme.font(11)).foregroundColor(.orange).lineLimit(2)
                 } else if let items = host.output[e.id]?.items {
                     ForEach(items.indices, id: \.self) { i in view(items[i], e) }
                 }
@@ -209,7 +211,7 @@ struct ExtensionsPanel: View {
                 Menu { OptionList(options: item.options ?? []) { host.perform($0, in: e) } } label: { line(item, icon: "chevron.up.chevron.down").contentShape(Rectangle()) }
                     .menuStyle(.button)
                     .buttonStyle(.plain)
-                if let v = item.value { Bar(value: v, color: .white) }
+                if let v = item.value { Bar(value: v) }
             }
         default: line(item)
         }
@@ -219,10 +221,10 @@ struct ExtensionsPanel: View {
         HStack {
             Text(item.label).lineLimit(1)
             Spacer(minLength: 6)
-            if let d = item.detail { Text(d).foregroundColor(.secondary).lineLimit(1) }
-            if let icon { Image(systemName: icon).font(.system(size: 9)).foregroundColor(.secondary) }
+            if let d = item.detail { Text(d).foregroundColor(theme.look == .glass ? .secondary : theme.ink.opacity(theme.faint(0.5))).lineLimit(1) }
+            if let icon { Image(systemName: icon).font(.system(size: 9)).foregroundColor(theme.look == .glass ? .secondary : theme.ink.opacity(theme.faint(0.5))) }
         }
-        .font(.system(size: 11.5))
+        .font(theme.font(11.5))
     }
 }
 
@@ -249,16 +251,33 @@ private struct OptionList: View {
 
 private struct Bar: View {
     let value: Double
-    let color: Color
+    var warning: Color?
+    @ObservedObject private var themes = Themes.shared
 
     var body: some View {
-        GeometryReader { g in
-            Capsule().fill(Color.white.opacity(0.1))
-            Capsule().fill(color.opacity(0.85))
-                .frame(width: max(3, g.size.width * min(max(value, 0), 100) / 100))
-                .animation(.spring(response: 0.6), value: value)
+        let t = themes.current, part = min(max(value, 0), 100) / 100, color = warning ?? t.progress?.ui ?? t.ink
+        if t.look == .bevel || t.look == .glossy {
+            // Old progress bars filled up in blocks.
+            Canvas { ctx, size in
+                let inner = size.width - 6, blocks = max(1, Int((inner * part / 8).rounded(.up)))
+                for i in 0..<blocks {
+                    let x = 3 + CGFloat(i) * 8
+                    ctx.fill(Path(CGRect(x: x, y: 3, width: min(6, size.width - 3 - x), height: size.height - 6)), with: .color(color))
+                }
+            }
+            .frame(height: 12)
+            .background(t.look == .bevel ? Color.white.opacity(0.55) : Color.black.opacity(0.28))
+            .overlay { if t.look == .bevel { Bevel(sunken: true) } }
+            .clipShape(RoundedRectangle(cornerRadius: t.radius(3)))
+        } else {
+            GeometryReader { g in
+                Capsule().fill(t.ink.opacity(t.scheme == .light ? 0.18 : 0.1))
+                Capsule().fill(color.opacity(0.85))
+                    .frame(width: max(3, g.size.width * part))
+                    .animation(.spring(response: 0.6), value: value)
+            }
+            .frame(height: 3)
         }
-        .frame(height: 3)
     }
 }
 
@@ -267,18 +286,20 @@ private struct Meter: View {
     let value: Double
     let detail: String?
 
-    private var color: Color { value >= 90 ? .red : value >= 70 ? .orange : .white }
+    @ObservedObject private var themes = Themes.shared
+    private var theme: Theme { themes.current }
+    private var warning: Color? { value >= 90 ? .red : value >= 70 ? (theme.scheme == .light ? Color(red: 0.76, green: 0.34, blue: 0) : .orange) : nil }
 
     var body: some View {
         VStack(spacing: 5) {
             HStack(spacing: 6) {
                 Text(label)
-                Text("\(Int(value.rounded()))%").foregroundColor(value >= 70 ? color : .secondary).monospacedDigit()
+                Text("\(Int(value.rounded()))%").foregroundColor(warning != nil ? warning : theme.look == .glass ? .secondary : theme.ink.opacity(theme.faint(0.5))).monospacedDigit()
                 Spacer(minLength: 4)
-                if let detail { Text(detail).foregroundColor(.secondary).lineLimit(1) }
+                if let detail { Text(detail).foregroundColor(theme.look == .glass ? .secondary : theme.ink.opacity(theme.faint(0.5))).lineLimit(1) }
             }
-            .font(.system(size: 11.5))
-            Bar(value: value, color: color)
+            .font(theme.font(11.5))
+            Bar(value: value, warning: warning)
         }
         .accessibilityElement(children: .combine)
     }

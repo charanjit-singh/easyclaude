@@ -8,6 +8,8 @@ struct PaletteItem: Identifiable {
     var icon: String?
     var group: Agent.Group?
     var shortcut = ""
+    /// Left out until something is typed, to keep the opening list short.
+    var whenTyped = false
     let run: () -> Void
 }
 
@@ -39,7 +41,7 @@ final class PaletteModel: ObservableObject {
 
     var results: [PaletteItem] {
         let q = query.trimmingCharacters(in: .whitespaces)
-        if q.isEmpty { return items }
+        if q.isEmpty { return items.filter { !$0.whenTyped } }
         return items.enumerated()
             .compactMap { i, item -> (PaletteItem, Int, Int)? in
                 // A folder match counts, but never beats the same match in a name.
@@ -61,18 +63,20 @@ struct PaletteView: View {
     let choose: (PaletteItem) -> Void
     let dismiss: () -> Void
     @FocusState private var focused: Bool
+    @ObservedObject private var themes = Themes.shared
+    private var theme: Theme { themes.current }
 
     var body: some View {
         ZStack(alignment: .top) {
             Color.black.opacity(0.25).ignoresSafeArea().contentShape(Rectangle()).onTapGesture(perform: dismiss)
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
-                    Image(systemName: "magnifyingglass").foregroundColor(.white.opacity(0.5))
+                    Image(systemName: "magnifyingglass").foregroundColor(theme.ink.opacity(theme.faint(0.5)))
                     TextField("Go to an agent or run a command", text: $model.query)
                         .textFieldStyle(.plain)
                         .focused($focused)
                 }
-                .font(.system(size: 18))
+                .font(theme.font(18))
                 .padding(.horizontal, 18)
                 .frame(height: 54)
                 let results = model.results
@@ -85,7 +89,7 @@ struct PaletteView: View {
                                     .onTapGesture { choose(item) }
                             }
                             if results.isEmpty {
-                                Text("No matches").foregroundColor(.white.opacity(0.4)).padding(.vertical, 16)
+                                Text("No matches").foregroundColor(theme.ink.opacity(theme.faint(0.4))).padding(.vertical, 16)
                             }
                         }
                         .padding(.horizontal, 8)
@@ -99,31 +103,38 @@ struct PaletteView: View {
             }
             .frame(width: 540)
             // Glass alone lets terminal text show through; the dark fill keeps results readable.
-            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color(white: 0.09).opacity(0.86)))
-            .glass(cornerRadius: 22)
+            .background { if theme.look == .glass { RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color(white: 0.09).opacity(0.86)) } }
+            .themedPopup(22)
             .shadow(color: .black.opacity(0.5), radius: 40, y: 18)
             .padding(.top, 96)
         }
-        .foregroundColor(.white)
+        .foregroundColor(theme.ink)
+        .environment(\.colorScheme, theme.scheme)
         .onAppear { focused = true }
     }
 
     private func row(_ item: PaletteItem, selected: Bool) -> some View {
-        HStack(spacing: 9) {
+        let ink = selected ? theme.selectedInk : theme.ink
+        return HStack(spacing: 9) {
             Group {
                 if let g = item.group { StatusDot(group: g) }
-                if let icon = item.icon { Image(systemName: icon).font(.system(size: 12)).foregroundColor(.white.opacity(0.6)) }
+                if let icon = item.icon { Image(systemName: icon).font(.system(size: 12)).foregroundColor(ink.opacity(theme.faint(0.6))) }
             }
             .frame(width: 18, height: 16)
-            Text(item.title).lineLimit(1)
-            Text(item.detail).foregroundColor(.white.opacity(0.35)).lineLimit(1)
+            Text(item.title).foregroundColor(ink).lineLimit(1)
+            Text(item.detail).foregroundColor(ink.opacity(theme.faint(0.35))).lineLimit(1)
             Spacer()
-            Text(item.shortcut).foregroundColor(.white.opacity(0.35))
+            Text(item.shortcut).foregroundColor(ink.opacity(theme.faint(0.35)))
         }
-        .font(.system(size: 14))
+        .font(theme.font(14))
         .padding(.horizontal, 11)
         .frame(height: 36)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(selected ? 0.13 : 0)))
+        .background {
+            if selected {
+                if theme.look == .glass { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.13)) }
+                else { Color.clear.themedSelection(12) }
+            }
+        }
         .contentShape(Rectangle())
     }
 }

@@ -42,6 +42,8 @@ final class BuddyView: NSView {
     private var lastLine = ""
 
     override var isFlipped: Bool { true }
+    /// It covers the whole bar, so touches must pass through to the buttons underneath.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     func start() {
         stop()

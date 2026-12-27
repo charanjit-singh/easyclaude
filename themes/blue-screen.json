@@ -1,0 +1,18 @@
+{
+  "name": "Blue Screen",
+  "font": "Menlo",
+  "background": "#0000aa",
+  "titleBar": "#aaaaaa",
+  "sidebar": "#0000aa",
+  "text": "#ffffff",
+  "selection": "#aaaaaa",
+  "selectionText": "#0000aa",
+  "button": "#0000aa",
+  "progress": "#ffffff",
+  "corners": 0,
+  "terminal": {
+    "background": "#0000aa", "text": "#ffffff", "cursor": "#ffffff", "font": "Menlo",
+    "colors": ["#000055", "#ff7777", "#77ff99", "#ffee66", "#99bbff", "#ff99ff", "#77ffff", "#dddddd",
+               "#aaaadd", "#ff9999", "#aaffbb", "#ffff99", "#bbd0ff", "#ffbbff", "#bbffff", "#ffffff"]
+  }
+}

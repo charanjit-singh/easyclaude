@@ -1,0 +1,19 @@
+{
+  "name": "Windows 95",
+  "style": "bevel",
+  "font": "Tahoma",
+  "windowButtons": "95",
+  "background": "#c0c0c0",
+  "titleBar": ["#000080", "#1050b0"],
+  "sidebar": "#c0c0c0",
+  "text": "#000000",
+  "selection": "#000080",
+  "selectionText": "#ffffff",
+  "button": "#c0c0c0",
+  "progress": "#000080",
+  "terminal": {
+    "background": "#000000", "text": "#c0c0c0", "cursor": "#c0c0c0", "font": "Menlo",
+    "colors": ["#000000", "#aa0000", "#00aa00", "#aa5500", "#3355dd", "#aa00aa", "#00aaaa", "#c0c0c0",
+               "#707070", "#ff5555", "#55ff55", "#ffff55", "#7788ff", "#ff55ff", "#55ffff", "#ffffff"]
+  }
+}
