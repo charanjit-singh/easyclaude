@@ -40,6 +40,7 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
         super.init(window: window)
+        extensions.openTerminal = { [weak self] in self?.runInTerminal($0, $1) }
         window.title = "EasyClaude"
         window.appearance = NSAppearance(named: .darkAqua)
         window.minSize = NSSize(width: 640, height: 360)
@@ -181,7 +182,8 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     /// `login` runs the user's zsh startup files so PATH matches their terminal. Attaching skips that
     /// (the agent already has its own environment) to open instantly.
     /// $1 is `arg` and $2 the claude binary, passed as arguments and never spliced into the command.
-    private func launch(_ pane: Pane, _ command: String?, arg: String = "", cwd: String?, login: Bool = true) {
+    /// Anything in `extra` follows as $3 and up.
+    private func launch(_ pane: Pane, _ command: String?, arg: String = "", extra: [String] = [], cwd: String?, login: Bool = true) {
         let term = LocalProcessTerminalView(frame: content.terminalFrame)
         term.processDelegate = self
         term.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
@@ -195,7 +197,7 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         var dir = cwd ?? NSHomeDirectory()
         if !FileManager.default.fileExists(atPath: dir) { dir = NSHomeDirectory() }
         let args = command.map {
-            [login ? "-lic" : "-fc", "\($0) || { print; read -sk '?Exited with an error. Press any key to close.' }", "zsh", arg, Store.claudePath]
+            [login ? "-lic" : "-fc", "\($0) || { print; read -sk '?Exited with an error. Press any key to close.' }", "zsh", arg, Store.claudePath] + extra
         } ?? ["-li"]
         term.startProcess(executable: "/bin/zsh", args: args,
                           environment: Store.environment.map { "\($0.key)=\($0.value)" },
@@ -233,7 +235,10 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     private func forget(_ pane: Pane) {
         terminals.removeValue(forKey: pane)?.removeFromSuperview()
         store.opened.remove(pane)
-        if case .local(let id) = pane { store.locals.removeAll { $0.id == id } }
+        if case .local(let id) = pane {
+            store.locals.removeAll { $0.id == id }
+            extensions.refreshAll()
+        }
         // Leaving agent view itself just restarts it, so there is always something on screen.
         if store.selection == pane { open(.home) }
         store.refresh()
@@ -259,6 +264,14 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         let s = LocalSession(id: UUID(), title: (cwd as NSString).lastPathComponent, cwd: cwd, isClaude: claude)
         store.locals.append(s)
         launch(.local(s.id), claude ? "\"$2\"" + Store.permissionFlag : nil, cwd: cwd)
+        show(.local(s.id))
+    }
+
+    /// Runs one program for an extension. The pane closes when it finishes, and stays open if it fails.
+    private func runInTerminal(_ title: String, _ command: [String]) {
+        let s = LocalSession(id: UUID(), title: title, cwd: NSHomeDirectory(), isClaude: false)
+        store.locals.append(s)
+        launch(.local(s.id), "shift 2; \"$@\"", extra: command, cwd: nil)
         show(.local(s.id))
     }
 
@@ -354,8 +367,8 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         }
         command("Toggle Sidebar", "sidebar.left", "⌘B") { [weak self] in self?.flipSidebar(nil) }
         for e in extensions.enabled {
-            for option in (extensions.output[e.id]?.items ?? []).flatMap({ $0.options ?? [] })
-            where option.action != nil && option.disabled != true && option.active != true {
+            for option in (extensions.output[e.id]?.items ?? []).flatMap({ $0.options ?? [] }).flatMap(\.choices)
+            where option.active != true {
                 items.append(PaletteItem(id: "\(e.id)/\(option.title)", title: option.title, detail: e.id, icon: "puzzlepiece.extension",
                                          run: { [weak self] in self?.extensions.perform(option, in: e) }))
             }
@@ -385,6 +398,10 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     @objc func menuNewClaude(_ s: Any?) { newClaude(in: nil) }
     @objc func menuNewShell(_ s: Any?) { newShell(in: nil) }
     @objc func closePane(_ s: Any?) { if store.selection != .home { requestClose(store.selection) } }
+    @objc func toggleBuddy(_ s: Any?) {
+        Store.buddy.toggle()
+        bar.fading.wake()
+    }
     @objc func toggleSkipPermissions(_ s: Any?) {
         if !Store.skipPermissions {
             let alert = NSAlert()
@@ -402,6 +419,7 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         if current != .home { open(current) }
     }
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(toggleBuddy) { item.state = Store.buddy ? .on : .off }
         if item.action == #selector(toggleSkipPermissions) { item.state = Store.skipPermissions ? .on : .off }
         return true
     }
@@ -530,6 +548,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(agents, "Pin or Unpin", #selector(MainController.togglePin), "d", target: main)
         agents.addItem(.separator())
         add(agents, "Skip Permission Prompts", #selector(MainController.toggleSkipPermissions), "", target: main)
+        add(agents, "Touch Bar Buddy", #selector(MainController.toggleBuddy), "", target: main)
         agents.addItem(.separator())
         for i in 0..<9 {
             add(agents, "Go to Agent \(i + 1)", #selector(MainController.goIndex(_:)), "\(i + 1)", target: main, tag: i)

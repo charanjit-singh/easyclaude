@@ -36,6 +36,7 @@ final class FadingView: NSView {
     private let content: NSView
     private var timer: Timer?
     private(set) var asleep = false
+    let buddy = BuddyView()
 
     init(_ content: NSView) {
         self.content = content
@@ -43,6 +44,8 @@ final class FadingView: NSView {
         allowedTouchTypes = .direct
         content.translatesAutoresizingMaskIntoConstraints = false
         addSubview(content)
+        buddy.autoresizingMask = [.width, .height]
+        addSubview(buddy)
         NSLayoutConstraint.activate([
             content.leadingAnchor.constraint(equalTo: leadingAnchor),
             content.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -55,11 +58,15 @@ final class FadingView: NSView {
 
     func wake() {
         asleep = false
+        buddy.stop()
         fade(to: 1, over: 0.15)
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: idleDelay, repeats: false) { [weak self] _ in
-            self?.asleep = true
-            self?.fade(to: 0.12, over: 1.2)
+            guard let self else { return }
+            self.asleep = true
+            let company = self.buddy.mayPlay()
+            self.fade(to: company ? 0 : 0.12, over: 1.2)
+            if company { self.buddy.start() }
         }
     }
 
@@ -104,6 +111,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     private var chipIDs: [String] = []
     private var lastWaiting: Set<String>?
     private var lastSelection: Pane?
+    private var lastWorking: Set<String> = []
     private(set) var fading: FadingView!
     private var bar: NSTouchBar!
 
@@ -141,6 +149,9 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             b.setContentCompressionResistancePriority(.required, for: .horizontal)
         }
         fading = FadingView(row)
+        fading.buddy.mayPlay = { [weak self] in Store.buddy && NSApp.isActive
+            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && self?.alertID == nil }
+        fading.buddy.working = { store.agents.filter { $0.group == .working }.count }
         // An item wider than the space it gets is dropped entirely, not shrunk.
         fading.widthAnchor.constraint(equalToConstant: FullWidth.available ? 1004 : 690).isActive = true
         fading.heightAnchor.constraint(equalToConstant: 30).isActive = true
@@ -167,7 +178,10 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         fading.wake()
         if FullWidth.available { FullWidth.show(bar) }
     }
-    func appResignedActive() { if FullWidth.available { FullWidth.hide(bar) } }
+    func appResignedActive() {
+        fading.buddy.stop()
+        if FullWidth.available { FullWidth.hide(bar) }
+    }
 
     func touchBar(_ touchBar: NSTouchBar, makeItemForIdentifier id: NSTouchBarItem.Identifier) -> NSTouchBarItem? {
         let item = NSCustomTouchBarItem(identifier: id)
@@ -186,6 +200,10 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
             showAlert(new)
         }
         if lastWaiting != nil || !list.isEmpty { lastWaiting = waitingIDs }
+        if let done = list.first(where: { $0.group == .done && lastWorking.contains($0.key) }) {
+            fading.buddy.finished = (String(done.title.prefix(28)), Date())
+        }
+        lastWorking = Set(list.filter { $0.group == .working }.map(\.key))
         if lastSelection != store.selection { fading.wake() }
         let alerting = alertID != nil
         homeButton.isHidden = alerting

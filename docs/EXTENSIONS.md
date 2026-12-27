@@ -1,72 +1,77 @@
 # Extensions
 
-An extension is any executable file that prints JSON. EasyClaude runs it on a timer and shows the result at the
-bottom of the sidebar, in the Touch Bar, and in <kbd>⌘</kbd> <kbd>K</kbd> search.
+An extension is a script that prints JSON. EasyClaude runs it every minute and shows the result at the bottom of the
+sidebar.
 
-Two come with the app:
+## Make one
 
-| Extension | Shows |
-|---|---|
-| `usage` | How much of your 5-hour and weekly Claude limits you've used, and when they reset |
-| `cswap` | Your [cswap](https://pypi.org/project/claude-swap/) accounts, with a menu to switch between them. Hidden if you have fewer than two |
+1. Choose **Extensions > Open Extensions Folder**.
+2. Save this there as `disk`:
 
-Turn any of them on or off in the **Extensions** menu.
+   ```sh
+   #!/bin/bash
+   used=$(df -k / | awk 'NR==2 {printf "%.0f", ($2-$4)*100/$2}')
+   echo "{\"items\": [{\"type\": \"meter\", \"label\": \"Disk\", \"value\": $used}]}"
+   ```
 
-## Write one
+3. Run `chmod +x ~/.config/easyclaude/extensions/disk`.
+4. Choose **Extensions > Reload Extensions**.
 
-Put an executable file in `~/.config/easyclaude/extensions` (**Extensions > Open Extensions Folder**), then choose
-**Extensions > Reload Extensions**. A file with the same name as a bundled extension replaces it.
+You now have a disk space meter. Any language works, as long as the file can be run.
 
-This one shows free disk space:
+## What you can show
 
-```sh
-#!/bin/bash
-used=$(df -k / | awk 'NR==2 {printf "%.0f", ($2-$4)*100/$2}')
-echo "{\"refresh\": 300, \"items\": [{\"type\": \"meter\", \"label\": \"Disk\", \"value\": $used}]}"
+```json
+{
+  "touchBar": "71%",
+  "items": [
+    { "type": "text", "label": "Branch", "detail": "main" },
+    { "type": "meter", "label": "Disk", "value": 71 },
+    { "type": "menu", "label": "Server", "options": [
+      { "title": "Restart", "action": "restart", "confirm": "Restart the server?" },
+      { "title": "Show Logs", "terminal": ["tail", "-f", "/tmp/server.log"] }
+    ] }
+  ]
+}
 ```
 
-```sh
-chmod +x ~/.config/easyclaude/extensions/disk
-```
+- **`action`** runs your script again as `disk action restart`.
+- **`terminal`** runs a command in a new terminal pane.
+- **`confirm`** asks before doing either.
 
-## Output
+Everything in a menu also shows up in <kbd>⌘</kbd> <kbd>K</kbd> search.
 
-| Key | Meaning |
-|---|---|
-| `items` | What to show in the sidebar, in order. An empty list hides the extension |
-| `touchBar` | Short text for the Touch Bar. All extensions share about 32 characters |
-| `refresh` | Seconds until the next run. Default 60, minimum 5 |
+<details>
+<summary>All the options</summary>
 
-Each item has a `type` and a `label`, and can have a `detail` shown on the right:
+| Where | Key | Meaning |
+|---|---|---|
+| Top level | `touchBar` | Short text for the Touch Bar. All extensions share about 32 characters |
+| Top level | `refresh` | Seconds between runs. Default 60, minimum 5 |
+| Item | `detail` | Text on the right |
+| Menu option | `detail` | Extra text after the title |
+| Menu option | `active` | `true` adds a tick |
+| Menu option | `disabled` | `true` greys it out |
+| Menu option | `options` | Makes it a submenu |
+| Menu option | `"title": "-"` | A dividing line |
 
-| `type` | Extra keys |
-|---|---|
-| `text` | None |
-| `meter` | `value` from 0 to 100. Turns orange at 70 and red at 90 |
-| `menu` | `options`: a list of choices, described below |
+An empty `items` list hides the extension. A run that takes over 20 seconds or prints invalid JSON shows an error in the
+sidebar.
 
-Each option in a menu has a `title`, and can have:
+</details>
 
-| Key | Meaning |
-|---|---|
-| `detail` | Extra text after the title |
-| `active` | `true` puts a tick beside it |
-| `disabled` | `true` greys it out |
-| `action` | When chosen, your file runs again as `your-extension action <this text>`, then refreshes |
-| `confirm` | A question to ask before running the action |
+Extensions run as you, with no sandbox, so read one before you install it.
 
-If a run fails, takes over 20 seconds or prints invalid JSON, the sidebar says so.
+## Built in
 
-## Usage without cswap
-
-Claude Code gives usage numbers to your [status line](https://code.claude.com/docs/en/statusline) script. Save a copy
-and the `usage` extension will read it. Near the top of a Bash status line script that reads its input with `cat`:
+**`usage`** shows your 5-hour and weekly limits. It reads them from cswap. Without cswap, add this near the top of your
+[status line](https://code.claude.com/docs/en/statusline) script, in place of `input=$(cat)`:
 
 ```sh
 input=$(cat)
 mkdir -p ~/.cache/easyclaude && printf '%s' "$input" > ~/.cache/easyclaude/statusline.json
 ```
 
-## Safety
+**`cswap`** switches and adds Claude accounts. It appears once [cswap](https://pypi.org/project/claude-swap/) is installed.
 
-Extensions are ordinary programs that run as you, with no sandbox. Read one before you install it.
+Turn either off in the **Extensions** menu. To replace one, add your own with the same name.

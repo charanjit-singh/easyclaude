@@ -99,6 +99,13 @@ Pick an option, change mode or interrupt.
 
 <img src="assets/touchbar-keys.png" width="100%" alt="Touch Bar with keys 1 to 4, arrows, return, mode and interrupt">
 
+### And someone to keep you company
+
+Leave the Touch Bar alone and the buttons fade. A little buddy wanders in, says something kind, and wanders off again. It
+cheers when an agent finishes. Touch the bar to get your buttons back, or turn it off with **Agents > Touch Bar Buddy**.
+
+<img src="assets/buddy.gif" width="100%" alt="A small orange pixel critter runs along the Touch Bar, waves, sips tea and cheers">
+
 ## What you get
 
 | | |
@@ -109,7 +116,7 @@ Pick an option, change mode or interrupt.
 | **Agents that outlive the window** | Close a pane or quit the app and background agents keep running |
 | **Shells too** | Open a terminal or a new Claude in any project folder |
 | **Usage at a glance** | Your 5-hour and weekly limits, in the sidebar and on the Touch Bar |
-| **Account switching** | Change Claude accounts with [cswap](https://pypi.org/project/claude-swap/), if you use it |
+| **Several accounts** | Add and switch Claude accounts with [cswap](https://pypi.org/project/claude-swap/), if you use it |
 | **Extensions** | Add your own meters and menus with [a small script](docs/EXTENSIONS.md) |
 | **Full-width Touch Bar** | Uses the whole strip, and dims when you're not using it |
 

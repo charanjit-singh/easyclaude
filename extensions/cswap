@@ -1,42 +1,64 @@
 #!/usr/bin/osascript -l JavaScript
-// Switch Claude accounts with cswap (claude-swap). Shows nothing unless cswap has two or more accounts.
+// Switch and add Claude accounts with cswap (claude-swap). Shows nothing unless cswap is installed.
 const app = Application.currentApplication()
 app.includeStandardAdditions = true
-const PATH = 'export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; '
+const sh = cmd => app.doShellScript('export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; ' + cmd)
+const quiet = cmd => { try { return sh(cmd + " 2>/dev/null") } catch (e) { return "" } }
+
+const ACTIONS = {
+  best: "cswap switch --strategy best",
+  save: "cswap add",
+  "auto-on": "cswap menubar --auto-switch",
+  "auto-off": "cswap menubar --no-auto-switch",
+}
 
 function run(argv) {
   if (argv[0] === "action") {
-    const n = parseInt(argv[1], 10)
-    if (!(n > 0)) throw new Error("unknown action")
-    app.doShellScript(`${PATH}cswap switch ${n}`)
+    const cmd = /^[1-9]\d*$/.test(argv[1]) ? `cswap switch ${argv[1]}` : ACTIONS[argv[1]]
+    if (!cmd) throw new Error("unknown action")
+    sh(cmd)
     return ""
   }
-  let data
-  try { data = JSON.parse(app.doShellScript(PATH + "cswap list --json 2>/dev/null")) } catch (e) { return '{"items":[]}' }
+  if (!quiet("command -v cswap")) return '{"items":[]}'
+  let data = {}
+  try { data = JSON.parse(quiet("cswap list --json")) } catch (e) {}
   const all = data.accounts || []
-  if (all.length < 2) return '{"items":[]}'
   const short = a => a.alias || a.email.split("@")[0]
-  const same = a => all.filter(b => short(b) === short(a)).length > 1
-  const name = a => same(a) ? `${short(a)} #${a.number}` : short(a)
+  const name = a => all.filter(b => short(b) === short(a)).length > 1 ? `${short(a)} #${a.number}` : short(a)
   const active = all.find(a => a.number === data.activeAccountNumber)
+  const used = u => u && u.fiveHour ? `5h ${Math.round(u.fiveHour.pct)}%` + (u.sevenDay ? `, week ${Math.round(u.sevenDay.pct)}%` : "") : ""
+
+  const accounts = all.map(a => {
+    if (a.usageStatus === "relogin_required")
+      return { title: `Sign In to ${name(a)} Again…`, terminal: ["cswap", "login", String(a.number)] }
+    if (a === active) return { title: name(a), detail: used(a.usage), active: true }
+    return {
+      title: `Switch to ${name(a)}`, detail: used(a.usage), action: String(a.number),
+      confirm: "Claude Code on this Mac will use this account from now on.",
+    }
+  })
+  const more = []
+  if (all.length > 1) {
+    const auto = /auto-switch: on/.test(quiet("cswap menubar --service-status"))
+    more.push({ title: "Switch to Account With Most Left", action: "best", confirm: "Claude Code on this Mac will use that account from now on." })
+    more.push(auto
+      ? { title: "Turn Off Auto-Switch", action: "auto-off" }
+      : { title: "Turn On Auto-Switch", action: "auto-on", confirm: "cswap's menu bar app will change accounts by itself when one gets close to its limit." })
+    more.push({ title: "-" })
+  }
+  more.push({ title: "Save the Account Claude Is Using", action: "save" })
+  more.push({ title: "Add a Token or API Key…", terminal: ["cswap", "add-token"] })
+  more.push({ title: "Manage Accounts…", terminal: ["cswap", "tui"] })
+
   return JSON.stringify({
     refresh: 60,
     items: [{
       type: "menu",
       label: active ? name(active) : "No account",
       detail: active && active.plan ? active.plan.label : "",
-      options: all.map(a => {
-        const ok = a.usageStatus !== "relogin_required"
-        const u = a.usage
-        return {
-          title: a === active ? name(a) : `Switch to ${name(a)}`,
-          detail: !ok ? "needs login" : u && u.fiveHour ? `5h ${Math.round(u.fiveHour.pct)}%` + (u.sevenDay ? `, week ${Math.round(u.sevenDay.pct)}%` : "") : "",
-          active: a === active,
-          disabled: !ok,
-          action: a === active ? undefined : String(a.number),
-          confirm: "Claude Code on this Mac will use this account from now on.",
-        }
-      }),
+      options: accounts.concat(
+        accounts.length ? [{ title: "-" }] : [],
+        [{ title: "Add Account…", terminal: ["cswap", "login"] }, { title: "More", options: more }]),
     }],
   })
 }

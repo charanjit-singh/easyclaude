@@ -10,6 +10,15 @@ struct ExtensionOutput: Decodable, Equatable {
         var disabled: Bool?
         var action: String?
         var confirm: String?
+        /// A program and its arguments, run in a new terminal pane.
+        var terminal: [String]?
+        /// A submenu.
+        var options: [Option]?
+
+        var isDivider: Bool { title == "-" }
+        var isRunnable: Bool { (action != nil || terminal?.isEmpty == false) && disabled != true }
+        /// Everything that can be chosen, with submenus opened up.
+        var choices: [Option] { disabled == true ? [] : options.map { $0.flatMap(\.choices) } ?? (isRunnable ? [self] : []) }
     }
     struct Item: Decodable, Equatable {
         /// "meter", "text" or "menu"
@@ -45,8 +54,13 @@ final class ExtensionHost: ObservableObject {
     @Published private(set) var errors: [String: String] = [:]
     @Published private var disabled = Set(UserDefaults.standard.stringArray(forKey: "disabledExtensions") ?? [])
 
+    /// Opens a terminal pane: title, then the program and its arguments.
+    var openTerminal: ((String, [String]) -> Void)?
+
     private var nextRun: [String: Date] = [:]
     private var running = Set<String>()
+    /// Asked to refresh while already running, so that run may have read old data.
+    private var stale = Set<String>()
     private var timer: Timer?
 
     static let userFolder = URL(fileURLWithPath: NSHomeDirectory())
@@ -83,14 +97,20 @@ final class ExtensionHost: ObservableObject {
         all = found.values.sorted { $0.id < $1.id }
         output = output.filter { found[$0.key] != nil }
         errors = errors.filter { found[$0.key] != nil }
-        nextRun = [:]
-        tick()
+        refreshAll()
     }
 
     func toggle(_ id: String) {
         if disabled.remove(id) == nil { disabled.insert(id) }
         UserDefaults.standard.set(disabled.sorted(), forKey: "disabledExtensions")
         nextRun[id] = nil
+        tick()
+    }
+
+    /// Runs everything again now, for example after a terminal that may have changed something closes.
+    func refreshAll() {
+        nextRun = [:]
+        stale = running
         tick()
     }
 
@@ -114,13 +134,13 @@ final class ExtensionHost: ObservableObject {
                     let text = error is DecodingError ? "printed something that isn't valid JSON" : error.localizedDescription
                     if self.errors[e.id] != text { self.errors[e.id] = text }
                 }
-                self.nextRun[e.id] = Date().addingTimeInterval(wait)
+                self.nextRun[e.id] = self.stale.remove(e.id) != nil ? nil : Date().addingTimeInterval(wait)
             }
         }
     }
 
     func perform(_ option: ExtensionOutput.Option, in e: Ext) {
-        guard let action = option.action else { return }
+        guard option.isRunnable else { return }
         if let question = option.confirm {
             let alert = NSAlert()
             alert.messageText = option.title
@@ -129,6 +149,11 @@ final class ExtensionHost: ObservableObject {
             alert.addButton(withTitle: "Cancel")
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
+        if let command = option.terminal {
+            openTerminal?(option.title.replacingOccurrences(of: "…", with: ""), command)
+            return
+        }
+        guard let action = option.action else { return }
         DispatchQueue.global().async {
             let result = Result { try Store.run(["action", action], executable: e.url) }
             DispatchQueue.main.async {
@@ -162,16 +187,7 @@ struct ExtensionsPanel: View {
         switch item.type {
         case "meter": Meter(label: item.label, value: item.value ?? 0, detail: item.detail)
         case "menu":
-            Menu {
-                let options = item.options ?? []
-                ForEach(options.indices, id: \.self) { i in
-                    let o = options[i]
-                    Button { host.perform(o, in: e) } label: {
-                        Text((o.active == true ? "✓ " : "") + o.title + (o.detail.map { "   \($0)" } ?? ""))
-                    }
-                    .disabled(o.disabled == true || o.action == nil)
-                }
-            } label: { line(item, icon: "chevron.up.chevron.down").contentShape(Rectangle()) }
+            Menu { OptionList(options: item.options ?? []) { host.perform($0, in: e) } } label: { line(item, icon: "chevron.up.chevron.down").contentShape(Rectangle()) }
             .menuStyle(.button)
             .buttonStyle(.plain)
         default: line(item)
@@ -186,6 +202,27 @@ struct ExtensionsPanel: View {
             if let icon { Image(systemName: icon).font(.system(size: 9)).foregroundColor(.secondary) }
         }
         .font(.system(size: 11.5))
+    }
+}
+
+private struct OptionList: View {
+    let options: [ExtensionOutput.Option]
+    let choose: (ExtensionOutput.Option) -> Void
+
+    var body: some View {
+        ForEach(options.indices, id: \.self) { i in
+            let o = options[i]
+            if o.isDivider {
+                Divider()
+            } else if let inner = o.options {
+                Menu(o.title) { OptionList(options: inner, choose: choose) }.disabled(o.disabled == true)
+            } else {
+                Button { choose(o) } label: {
+                    Text((o.active == true ? "✓ " : "") + o.title + (o.detail.flatMap { $0.isEmpty ? nil : "   \($0)" } ?? ""))
+                }
+                .disabled(!o.isRunnable)
+            }
+        }
     }
 }
 

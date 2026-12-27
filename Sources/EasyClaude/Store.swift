@@ -87,6 +87,12 @@ final class Store: ObservableObject {
     }
     static var permissionFlag: String { skipPermissions ? " --dangerously-skip-permissions" : "" }
 
+    /// The critter that visits the Touch Bar while it's faded. On by default.
+    static var buddy: Bool {
+        get { UserDefaults.standard.object(forKey: "buddy") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "buddy") }
+    }
+
     // MARK: Ordering
 
     var pinned: [Agent] { pins.compactMap { id in agents.first { $0.key == id } } }
