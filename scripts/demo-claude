@@ -1,0 +1,80 @@
+#!/bin/bash
+# A stand-in for the claude CLI with invented agents, for screenshots and UI work:
+#   EASYCLAUDE_CLI="$PWD/scripts/demo-claude" .build/release/EasyClaude
+# Set DEMO_ALERT_FILE to a path; once that file exists, "payments-api" starts needing you.
+b=$'\e[1m' d=$'\e[2m' r=$'\e[0m' o=$'\e[38;5;215m' g=$'\e[38;5;114m' c=$'\e[38;5;111m' v=$'\e[38;5;183m'
+x=$'\e[48;5;52m' a=$'\e[48;5;22m'
+
+agent() { # id name folder state startedAt
+  printf '{"id":"%s","name":"%s","cwd":"/demo/%s","kind":"background","state":"%s","startedAt":%s}' "$@"
+}
+hold() { trap 'exit 0' INT TERM HUP; while :; do sleep 3600 & wait $!; done; }
+
+if [[ $1 == agents && $2 == --json ]]; then
+  api=working; [[ -n $DEMO_ALERT_FILE && -e $DEMO_ALERT_FILE ]] && api=blocked
+  printf '[%s,%s,%s,%s,%s,%s,%s]\n' \
+    "$(agent a1 checkout-flow storefront blocked 7)" "$(agent a2 payments-api backend $api 6)" \
+    "$(agent a3 landing-page website working 5)" "$(agent a4 dark-mode mobile-app working 4)" \
+    "$(agent a5 flaky-tests backend blocked 3)" "$(agent a6 docs-refresh handbook done 2)" \
+    "$(agent a7 image-cache mobile-app done 1)"
+  exit
+fi
+
+printf '\e[?25l\e[2J\e[H'
+if [[ $1 == attach && $2 == a1 ]]; then
+  cat <<T
+
+${b}> The checkout button does nothing on Safari. Find out why and fix it.${r}
+
+${g}●${r} I'll reproduce it first, then trace the click handler.
+
+${g}●${r} ${b}Read${r}(src/checkout/PayButton.tsx)
+  ${d}⎿  Read 84 lines${r}
+
+${g}●${r} Found it. The handler waits for ${c}requestIdleCallback${r}, which Safari
+  doesn't support, so the click throws before the payment starts.
+
+${g}●${r} ${b}Update${r}(src/checkout/PayButton.tsx)
+  ${d}⎿  Updated with 3 additions and 1 removal${r}
+     ${d}41${r}  ${x}-  requestIdleCallback(() => startPayment(cart));       ${r}
+     ${d}41${r}  ${a}+  const idle = window.requestIdleCallback              ${r}
+     ${d}42${r}  ${a}+    ?? ((run) => setTimeout(run, 0));                  ${r}
+     ${d}43${r}  ${a}+  idle(() => startPayment(cart));                      ${r}
+
+${g}●${r} ${b}Bash${r}(npm test -- checkout)
+  ${d}⎿  Tests: 26 passed, 26 total${r}
+
+${g}●${r} Fixed, and all 26 checkout tests pass.
+
+${o}${b}  Should I add a Safari run to CI so this can't come back?${r}
+
+  ${v}❯ 1. Yes, add it${r}
+    2. Yes, but only on main
+    3. No, leave CI alone
+
+  ${d}Enter to select · ↑/↓ to navigate · Esc to cancel${r}
+T
+elif [[ $1 == agents ]]; then
+  cat <<T
+
+  ${b}Agents${r}   ${d}2 awaiting input · 3 working · 2 completed${r}
+
+  ${b}Needs input${r}
+  ${o}●${r} checkout-flow    ${o}Should I add a Safari run to CI?${r}              ${d}2m${r}
+  ${o}●${r} flaky-tests      ${o}Two ways to fix the race. Which one?${r}          ${d}9m${r}
+
+  ${b}Working${r}
+  ${c}●${r} payments-api     Adding retries to the refund webhook          ${d}4m${r}
+  ${c}●${r} landing-page     Rebuilding the pricing section                ${d}6m${r}
+  ${c}●${r} dark-mode        Checking contrast on 14 screens               ${d}11m${r}
+
+  ${b}Completed${r}
+  ${g}●${r} docs-refresh     Rewrote the onboarding guide                  ${d}1h${r}
+  ${g}●${r} image-cache      Cut image memory by 40%                       ${d}2h${r}
+
+  ${d}❯ describe a task for a new session${r}
+T
+else
+  printf '\n  %sDemo session%s\n' "$b" "$r"
+fi
+hold
