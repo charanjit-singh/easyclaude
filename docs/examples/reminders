@@ -55,37 +55,55 @@ sub add {
 }
 
 if (($ARGV[0] // '') eq 'action') {
-  my ($act, $id) = split / /, $ARGV[1] // ''; my $value = $ARGV[2] // '';
+  my ($act, @ids) = split / /, $ARGV[1] // ''; my $value = $ARGV[2] // ''; my $id = $ids[0];
   my ($r) = grep { defined $id && $_->{id} eq $id } @{ $s->{list} };
   if ($act eq 'drank') { $w->{count}++; plan() }
   elsif ($act eq 'undo') { $w->{count}-- if $w->{count}; plan() }
   elsif ($act eq 'skip') { plan() }
-  elsif ($act eq 'later') { ($r || $w)->{next} = $now + 600 }
+  elsif ($act eq 'later') { for my $i (@ids ? @ids : 'water') { $_->{next} = $now + 600 for $i eq 'water' ? $w : grep { $_->{id} eq $i } @{ $s->{list} } } }
   elsif ($act eq 'goal') { $w->{goal} = $id; plan() }
   elsif ($act eq 'from' || $act eq 'to') { $s->{$act} = $id; ($from, $to) = (at($s->{from}), at($s->{to})); plan() }
   elsif ($act eq 'water') { $w->{on} = $value eq 'on' ? 1 : 0; plan() }
   elsif ($act eq 'screen') { $s->{screen} = $value eq 'on' ? 1 : 0 }
   elsif ($act eq 'add') { utf8::decode($value); add($value) }
-  elsif ($r && $act eq 'done' && $r->{every}) { $r->{next} = $now + $r->{every} }
-  elsif ($r && $act eq 'done' && $r->{daily}) { my @t = localtime $r->{next}; my $x = at($t[2], $t[1]); $r->{next} = $x > $now ? $x : at($t[2], $t[1], 1) }
-  elsif ($r && ($act eq 'done' || $act eq 'drop')) { $s->{list} = [grep { $_ != $r } @{ $s->{list} }] }
+  elsif ($act eq 'done' || $act eq 'close') {
+    for my $i (@ids) {
+      if ($i eq 'water') { $w->{count}++ if $act eq 'done'; plan(); next }
+      my ($r) = grep { $_->{id} eq $i } @{ $s->{list} } or next;
+      if ($r->{every}) { $r->{next} = $now + $r->{every} }
+      elsif ($r->{daily}) { my @t = localtime $r->{next}; my $x = at($t[2], $t[1]); $r->{next} = $x > $now ? $x : at($t[2], $t[1], 1) }
+      else { $s->{list} = [grep { $_ != $r } @{ $s->{list} }] }
+    }
+  }
+  elsif ($r && $act eq 'drop') { $s->{list} = [grep { $_ != $r } @{ $s->{list} }] }
   save(); exit;
 }
 
 my $awake = $now >= $from && $now < $to;
 my $thirsty = $w->{on} && $w->{next} && $w->{count} < $w->{goal};
 my @coming = sort { $a->{next} <=> $b->{next} } @{ $s->{list} };
-my ($due) = grep { $_->{next} <= $now && ($awake || !$_->{every}) } @coming;
+my $dry = $thirsty && $awake;
+my @due = grep { $_->{next} <= $now && ($awake || !$_->{every}) } @coming;
+# When one is due, whatever repeats within 10 minutes comes along, so you're only interrupted once.
+my $soon = @due || $dry && $w->{next} <= $now ? $now + 600 : $now;
+@due = grep { $_->{next} <= $now || $_->{every} && $_->{next} <= $soon } $awake ? @coming : @due;
+my $drink = $dry && $w->{next} <= $soon;
+my $due = $due[0];
+my $ids = join ' ', map({ $_->{id} } @due), $drink ? 'water' : ();
 my $style = $s->{screen} ? 'screen' : 'card';
 my $part = int(100 * $w->{count} / $w->{goal});
-my $alert = $due ? {
+my $alert = @due + ($drink ? 1 : 0) > 1 ? {
+  id => join('+', map({ "$_->{id}-$_->{next}" } @due), $drink ? "water-$w->{next}" : ()), icon => 'bell.fill', color => '#ffb95e', style => $style, dismiss => "close $ids",
+  title => @due + ($drink ? 1 : 0) . ' reminders', text => join("\n", map({ $_->{text} } @due), $drink ? 'Drink a glass of water' : ()),
+  buttons => [{ title => 'All Done', icon => 'checkmark', action => "done $ids" }, { title => 'In 10 Min', action => "later $ids" }],
+} : $due ? {
   id => "$due->{id}-$due->{next}", title => $due->{text}, icon => 'bell.fill', color => '#ffb95e', style => $style, dismiss => "done $due->{id}",
   text => $due->{every} ? 'Every ' . int($due->{every} / 60) . ' minutes' : clock($due->{next}),
   buttons => [{ title => 'Done', icon => 'checkmark', action => "done $due->{id}" }, { title => 'In 10 Min', action => "later $due->{id}" }],
-} : $thirsty && $awake && $w->{next} <= $now ? {
+} : $drink ? {
   id => "water-$w->{next}", title => 'Time for some water', icon => 'drop.fill', color => '#58c4ff', style => $style, value => $part, dismiss => 'skip',
   text => $w->{count} ? "$w->{count} of $w->{goal} glasses so far today" : 'Start your day with a glass',
-  buttons => [{ title => 'I Drank It', icon => 'checkmark', action => 'drank' }, { title => 'In 10 Min', action => 'later' }, { title => 'Skip', action => 'skip' }],
+  buttons => [{ title => 'I Drank It', icon => 'checkmark', action => 'drank' }, { title => 'In 10 Min', action => 'later water' }, { title => 'Skip', action => 'skip' }],
 } : undef;
 
 my $refresh = 60;

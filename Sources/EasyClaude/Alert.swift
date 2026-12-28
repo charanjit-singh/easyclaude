@@ -7,7 +7,9 @@ import SwiftUI
 final class Alerts {
     typealias Content = ExtensionOutput.Alert
     private let host: ExtensionHost
-    private var showing: (ext: ExtensionHost.Ext, alert: Content, panel: AlertPanel)?
+    private var showing: (ext: ExtensionHost.Ext, alert: Content, panel: AlertPanel, since: Date)?
+    /// It closed by itself because nobody was there, and shows again when you're back.
+    private var waiting = false
     /// The last alert you closed from each extension, so it doesn't come back.
     private var closed = UserDefaults.standard.dictionary(forKey: "closedAlerts") as? [String: String] ?? [:]
 
@@ -20,19 +22,23 @@ final class Alerts {
         if let s = showing {
             // Gone from the extension's output, or replaced by another one.
             guard host.enabled.contains(s.ext), host.output[s.ext.id]?.alert?.id == s.alert.id else { return hide() }
+            if Date().timeIntervalSince(s.since) > 60, Self.idle(nil) > 60 {
+                hide()
+                waiting = true
+            }
             return
         }
         for e in host.enabled {
             guard let a = host.output[e.id]?.alert, closed[e.id] != a.id else { continue }
             let full = a.style == "screen" && !Self.inCall
-            guard Self.idle(nil) < 180, !full || Self.idle(.keyDown) > 2 else { return } // tried again in a moment
+            guard Self.idle(nil) < (waiting ? 5 : 180), !full || Self.idle(.keyDown) > 2 else { return } // tried again in a moment
             return show(a, from: e, full: full)
         }
     }
 
     /// Seconds since the last key press, or since anything at all.
-    private static func idle(_ type: CGEventType?) -> Double {
-        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: type ?? CGEventType(rawValue: ~0)!)
+    static var idle: (CGEventType?) -> Double = {
+        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0 ?? CGEventType(rawValue: ~0)!)
     }
 
     /// Someone is using the microphone, so this is a bad time to cover the screen.
@@ -66,7 +72,8 @@ final class Alerts {
             let size = view.fittingSize, area = screen.visibleFrame
             panel.setFrame(NSRect(x: area.maxX - size.width - 4, y: area.maxY - size.height - 4, width: size.width, height: size.height), display: false)
         }
-        showing = (e, a, panel)
+        showing = (e, a, panel, Date())
+        waiting = false
         panel.alphaValue = 0
         panel.ignoresMouseEvents = true // a click already on its way was meant for something else
         // The app in front stays in front, and gets the keyboard back afterwards.
@@ -171,7 +178,7 @@ private struct AlertView: View {
                 symbol(size: 40, line: 3)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(alert.title).font(theme.font(14, .semibold)).lineLimit(2)
-                    if let t = alert.text { Text(t).font(theme.font(12)).opacity(theme.faint(0.6)).lineLimit(3) }
+                    if let t = alert.text { Text(t).font(theme.font(12)).opacity(theme.faint(0.6)).lineLimit(6) }
                 }
                 Spacer(minLength: 0)
                 Button { choose(nil) } label: {

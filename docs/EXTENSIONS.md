@@ -88,7 +88,8 @@ Print an `alert` for as long as it's true, and EasyClaude shows it over whatever
 - **`buttons`**: up to three, which work like any other option. **`value`** draws a ring around the icon.
 - **`dismiss`**: an action to run when it's closed with the cross or <kbd>esc</kbd>, which always work.
 
-Alerts wait while you're away from the Mac, and `screen` waits for a pause in your typing. While the microphone is in use,
+Alerts wait while you're away from the Mac. One that's on screen closes after a minute without a key press or mouse
+movement, and shows again when you're back. Also, `screen` waits for a pause in your typing. While the microphone is in use,
 such as in a call, `screen` becomes a card. They need EasyClaude to be open.
 
 ## Know the session
