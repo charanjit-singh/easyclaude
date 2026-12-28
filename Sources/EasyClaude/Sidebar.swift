@@ -30,13 +30,15 @@ struct Sidebar: View {
                 VStack(alignment: .leading, spacing: 1) {
                     CommandRow(title: "Search", icon: "magnifyingglass", keys: "⌘K", help: "Search agents and commands") { actions?.showPalette() }
                     row(.home, "Agent view", icon: "square.grid.2x2")
-                    CommandRow(title: "New Claude", icon: "plus", keys: "⌘N", help: "New Claude in a folder") { actions?.newClaude(in: nil) }
+                    CommandRow(title: store.starting ? "Starting Claude…" : "New Claude", icon: "plus", keys: "⌘N", help: "New Claude in a folder") { actions?.newClaude(in: nil) }
                     CommandRow(title: "New shell", icon: "terminal", keys: "⌘T", help: "New shell") { actions?.newShell(in: nil) }
                     section("Pinned", store.pinned)
-                    ForEach(Agent.Group.allCases, id: \.self) { g in section(g.label, store.unpinned(g)) }
-                    if !store.shownLocals.isEmpty {
-                        header("Terminals", store.shownLocals.count)
-                        ForEach(store.shownLocals.filter { isShown(.local($0.id), in: "Terminals") }, id: \.id) { terminal($0) }
+                    // Claude in a terminal is on its way to becoming an agent, so it sits with them.
+                    let claudes = store.shownLocals.filter(\.isClaude), shells = store.shownLocals.filter { !$0.isClaude }
+                    ForEach(Agent.Group.allCases, id: \.self) { g in section(g.label, store.unpinned(g), g == .done ? claudes : []) }
+                    if !shells.isEmpty {
+                        header("Terminals", shells.count)
+                        ForEach(shells.filter { isShown(.local($0.id), in: "Terminals") }, id: \.id) { terminal($0) }
                     }
                     let agents = store.archivedAgents, locals = store.archivedLocals
                     if agents.count + locals.count > 0 {
@@ -92,9 +94,10 @@ struct Sidebar: View {
     }
 
     @ViewBuilder
-    private func section(_ title: String, _ list: [Agent]) -> some View {
-        if !list.isEmpty {
-            header(title, list.count)
+    private func section(_ title: String, _ list: [Agent], _ claudes: [LocalSession] = []) -> some View {
+        if list.count + claudes.count > 0 {
+            header(title, list.count + claudes.count)
+            ForEach(claudes.filter { isShown(.local($0.id), in: title) }, id: \.id) { terminal($0) }
             ForEach(list.filter { isShown(.agent($0.key), in: title) }, id: \.key) { agent($0) }
         }
     }
@@ -155,7 +158,7 @@ struct Sidebar: View {
         if store.editing == s.id.uuidString {
             NameField(name: s.title) { actions?.rename(terminal: s.id, to: $0) }
         } else {
-            row(pane, s.title, account: s.account, icon: s.isClaude ? "sparkle" : "terminal",
+            row(pane, s.isClaude && s.title == (s.cwd as NSString).lastPathComponent ? "New Claude" : s.title, account: s.account, icon: s.isClaude ? "sparkle" : "terminal",
                 buttonIcon: "xmark", buttonHelp: "End terminal (⌘W)",
                 onRename: { actions?.startRename(s.id.uuidString) },
                 onButton: { actions?.requestClose(pane) })

@@ -27,6 +27,30 @@ enum AgentMove {
         let home: URL?
         /// The agents already there.
         let before: Set<String>
+        /// Runs the user's zsh startup files first, so it finds the same tools as in their terminal.
+        var login = false
+    }
+
+    private static func home(of account: Account, _ cwd: String) throws -> URL {
+        // The first time on an account, cswap makes its folder as Claude starts there.
+        if Accounts.home(of: account) == nil { _ = try run(Accounts.command(account) + ["--version"], in: cwd) }
+        guard let home = Accounts.home(of: account) else {
+            throw Problem.other("cswap couldn't set up \(account.name). Try signing in to it again in the Accounts panel.")
+        }
+        return home
+    }
+
+    /// A new, empty session. `account` is nil for the main one.
+    static func fresh(in cwd: String, on account: Account?) throws -> Plan {
+        Plan(command: (account.map(Accounts.command) ?? [Store.claudePath]) + Store.permissionFlag.split(separator: " ").map(String.init),
+             cwd: cwd, home: try account.map { try home(of: $0, cwd) }, before: [], login: true)
+    }
+
+    /// Where a conversation is saved. Nothing is, until the first message.
+    static func transcript(_ session: String, in home: URL?) -> URL? {
+        let files = FileManager.default
+        return (try? files.contentsOfDirectory(at: config(home).appendingPathComponent("projects"), includingPropertiesForKeys: nil))?
+            .map { $0.appendingPathComponent(session + ".jsonl") }.first { files.fileExists(atPath: $0.path) }
     }
 
     /// Copies the conversation over. `account` is nil for the main one.
@@ -37,19 +61,10 @@ enum AgentMove {
               let cwd = agent.cwd, files.fileExists(atPath: cwd) else { throw Problem.other("Claude's notes about this agent, or its folder, couldn't be found.") }
         guard job.worktreePath == nil else { throw Problem.other("It works in its own git worktree, and those can't be moved yet.") }
 
-        var home: URL?
-        if let account {
-            // The first time on an account, cswap makes its folder as Claude starts there.
-            if Accounts.home(of: account) == nil { _ = try run(Accounts.command(account) + ["--version"], in: cwd) }
-            home = Accounts.home(of: account)
-            guard home != nil else { throw Problem.other("cswap couldn't set up \(account.name). Try signing in to it again in the Accounts panel.") }
-        }
+        let home = try account.map { try self.home(of: $0, cwd) }
         let start = account.map(Accounts.command) ?? [Store.claudePath]
 
-        let projects = from.appendingPathComponent("projects")
-        guard let old = (try? files.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil))?
-            .map({ $0.appendingPathComponent(session + ".jsonl") }).first(where: { files.fileExists(atPath: $0.path) })
-        else { throw Problem.other("Its conversation isn't saved yet. Send it a message, then try again.") }
+        guard let old = transcript(session, in: agent.home) else { throw Problem.other("Its conversation isn't saved yet. Send it a message, then try again.") }
         let folder = config(home).appendingPathComponent("projects/" + old.deletingLastPathComponent().lastPathComponent)
         // cswap can be set up to share conversations between accounts. Then it's already there.
         if folder.resolvingSymlinksInPath() != old.deletingLastPathComponent().resolvingSymlinksInPath() {
@@ -72,7 +87,8 @@ enum AgentMove {
 
     /// Starts it in the background. Returns the id of the agent on its new account.
     static func start(_ plan: Plan) throws -> String {
-        let said = try run(plan.command + ["--bg"], in: plan.cwd)
+        let command = plan.command + ["--bg"]
+        let said = try run(plan.login ? ["/bin/zsh", "-lic", "\"$@\"", "zsh"] + command : command, in: plan.cwd)
         guard let range = said.range(of: #"backgrounded\W+[0-9a-f]{8}"#, options: .regularExpression) else {
             throw said.contains("not trusted") ? Problem.notTrusted : Problem.other(String(said.suffix(400)))
         }
@@ -82,6 +98,22 @@ enum AgentMove {
             usleep(500_000)
         }
         throw Problem.other("It started there but isn't in Claude's list. The original is still here.")
+    }
+
+    private static var titles: [String: String] = [:]
+    private static let titlesLock = NSLock()
+    /// What Claude calls the conversation. Its list leaves that out for sessions that started without a message.
+    static func title(of agent: Agent) -> String? {
+        struct Line: Decodable { let type: String?; let aiTitle: String? }
+        guard let session = agent.sessionId else { return nil }
+        if let known = titlesLock.withLock({ titles[session] }) { return known }
+        guard let file = transcript(session, in: agent.home), let data = try? Data(contentsOf: file) else { return nil }
+        for line in data.split(separator: 10).reversed() where line.range(of: Data("\"ai-title\"".utf8)) != nil {
+            guard let l = try? JSONDecoder().decode(Line.self, from: Data(line)), l.type == "ai-title", let t = l.aiTitle, !t.isEmpty else { continue }
+            titlesLock.withLock { titles[session] = t }
+            return t
+        }
+        return nil
     }
 
     /// The id of the last thing said in a conversation.

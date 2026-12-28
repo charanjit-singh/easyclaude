@@ -467,7 +467,11 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     func restoreTerminals() {
         let running = Keeper.running()
         store.locals = running
-        for s in running { launch(.local(s.id), nil, cwd: s.cwd, restore: true) }
+        for s in running {
+            launch(.local(s.id), nil, cwd: s.cwd, restore: true)
+            // It may still have been waiting for its first message.
+            if s.isClaude, s.account == nil, let plan = try? AgentMove.fresh(in: s.cwd, on: nil) { settle(s.id, plan) }
+        }
     }
 
     /// Ends every terminal before the app quits.
@@ -517,6 +521,16 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
 
     /// Ends a terminal, asking first. Agents are only detached, so they close without a question.
     func requestClose(_ pane: Pane) {
+        if case .agent(let id) = pane, let a = store.agent(id), a.isNew, a.isIdle, let term = terminals[pane], Prompt.read(term) != .draft {
+            // Nothing was ever said to it, so there's nothing to keep.
+            close(pane)
+            return DispatchQueue.global().async {
+                guard AgentNote.load(a)?.isIdle == true, let s = a.sessionId, AgentMove.transcript(s, in: a.home).flatMap(AgentMove.lastMessage) == nil else { return }
+                _ = try? Store.run(["stop", id], extra: a.environment)
+                _ = try? Store.run(["rm", id], extra: a.environment)
+                DispatchQueue.main.async { [weak self] in self?.store.refresh() }
+            }
+        }
         guard case .local(let id) = pane, let term = terminals[pane], let window else { return close(pane) }
         let busy = Self.hasChildren(Keeper.pid(id) ?? term.process.shellPid)
         let alert = NSAlert()

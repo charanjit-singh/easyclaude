@@ -1,4 +1,5 @@
 import AppKit
+import SwiftTerm
 import SwiftUI
 
 /// A Claude account saved in cswap.
@@ -242,6 +243,92 @@ extension MainController {
     private func addClaude(in folder: String, as account: Account?) {
         // The account in use needs nothing special.
         let other = account.flatMap { $0.active == true ? nil : $0 }
-        addLocal(folder, claude: true, account: other)
+        let from = store.selection
+        store.starting = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            var plan: AgentMove.Plan?
+            let result = Result { () -> String in
+                let p = try AgentMove.fresh(in: folder, on: other)
+                plan = p
+                return try AgentMove.start(p)
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if case .success(let id) = result, let plan {
+                    return self.store.moved(id, to: id, in: plan.home, keepOld: true) {
+                        self.store.starting = false
+                        // Unless the user went somewhere else in the meantime.
+                        if self.store.selection == from { self.open(.agent(id)) }
+                    }
+                }
+                self.store.starting = false
+                // Claude has something to ask first, or can say best itself what's wrong.
+                self.addLocal(folder, claude: true, account: other)
+                if let plan, case .local(let id) = self.store.selection { self.settle(id, plan) }
+            }
+        }
+    }
+
+    /// Claude only starts in the background in folders you trust, and asks that on screen. This waits for the answer.
+    /// Your home folder is trusted one session at a time, so there it needs the conversation itself, and that needs a first message.
+    func settle(_ id: UUID, _ plan: AgentMove.Plan) {
+        let pane = Pane.local(id)
+        var ready = 0, tries = 0, sent: Date?, before = Set<String>()
+        hold(pane)
+        func toBackground(_ term: LocalProcessTerminalView) {
+            sent = Date()
+            tries += 1
+            term.send(txt: "/bg")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { term.send(txt: "\r") }
+        }
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
+            guard let self, self.terminals[pane] != nil else { return timer.invalidate() }
+            let term = self.terminals[pane]!
+            if let at = sent {
+                self.store.refresh()
+                if let new = self.store.agents.first(where: { $0.pid != nil && $0.cwd == plan.cwd && !before.contains($0.key) && $0.home == plan.home }) {
+                    timer.invalidate()
+                    return self.replace(pane, with: .agent(new.key))
+                }
+                guard Date().timeIntervalSince(at) > 12 else { return }
+                if tries < 3, !self.hasEnded(pane), case .ready = Prompt.read(term) { return toBackground(term) }
+                timer.invalidate()
+                return self.release(pane)
+            }
+            guard !self.hasEnded(pane) else { timer.invalidate(); return self.release(pane) }
+            // Twice in a row, because it can look ready for a moment while it's still loading.
+            guard case .ready = Prompt.read(term) else { ready = 0; return }
+            guard let live = self.live(id), live.status == "idle", let session = live.sessionId else { ready = 0; return self.store.refresh() }
+            ready += 1
+            guard ready >= 2 else { return }
+            before = Set(self.store.agents.map(\.key))
+            if AgentMove.transcript(session, in: plan.home).flatMap(AgentMove.lastMessage) != nil { return toBackground(term) }
+            guard plan.cwd != NSHomeDirectory() else { return }
+            // Trusted now, and nothing has been said yet, so start it properly.
+            timer.invalidate()
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = Result { try AgentMove.start(plan) }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    guard case .success(let new) = result else { return self.release(pane) }
+                    self.store.moved(new, to: new, in: plan.home, keepOld: true) { self.replace(pane, with: .agent(new)) }
+                }
+            }
+        }
+    }
+
+    /// The Claude session in one of the terminals here.
+    private func live(_ id: UUID) -> Agent? {
+        guard let shell = Keeper.pid(id) ?? terminals[.local(id)]?.process.shellPid, shell > 0 else { return nil }
+        return store.inTerminals.first { a in
+            var pid = pid_t(a.pid ?? 0)
+            for _ in 0..<8 where pid > 1 {
+                if pid == shell { return true }
+                var info = proc_bsdinfo()
+                guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.size)) > 0 else { return false }
+                pid = pid_t(info.pbi_ppid)
+            }
+            return false
+        }
     }
 }

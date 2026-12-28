@@ -9,6 +9,7 @@ struct Agent: Decodable, Equatable {
     let status: String?
     let pid: Int?
     let startedAt: Double?
+    var sessionId: String?
     /// The Claude folder of the account it runs on. Nil for the usual one.
     var home: URL?
     /// Whose account it runs on. Nil when there's only one, so there's nothing to tell apart.
@@ -16,12 +17,14 @@ struct Agent: Decodable, Equatable {
     /// Only waiting for something to do, like one that was just started or moved. Claude calls that blocked too.
     var isIdle = false
 
-    private enum CodingKeys: String, CodingKey { case id, name, cwd, state, status, pid, startedAt }
+    private enum CodingKeys: String, CodingKey { case id, name, cwd, state, status, pid, startedAt, sessionId }
     /// Points Claude at the right account.
     var environment: [String: String] { home.map { ["CLAUDE_CONFIG_DIR": $0.path] } ?? [:] }
 
     var key: String { id ?? "" }
-    var title: String { (name?.isEmpty == false ? name : nil) ?? key }
+    /// Nothing has been said to it yet. Claude then uses its id as its name.
+    var isNew: Bool { name == nil || name == "" || name == id }
+    var title: String { isNew ? "New Claude" : name! }
     var folder: String { ((cwd ?? "") as NSString).lastPathComponent }
 
     /// Finished and no longer running. Opening it wakes it up.
@@ -72,6 +75,10 @@ final class Store: ObservableObject {
     @Published var showAccounts = false
     /// Saved accounts, for the menus.
     @Published private(set) var accounts: [Account] = []
+    /// True while a new Claude is on its way.
+    @Published var starting = false
+    /// Claude sessions running in a terminal, here or in another app, rather than in the background.
+    private(set) var inTerminals: [Agent] = []
     /// Agents on their way to another account.
     @Published var moving: Set<String> = []
 
@@ -286,7 +293,9 @@ final class Store: ObservableObject {
             DispatchQueue.main.async {
                 self.polling = false
                 switch result {
-                case .success(var list):
+                case .success(let all):
+                    self.inTerminals = all.filter { $0.id == nil }
+                    var list = all.filter { $0.id != nil }
                     for i in list.indices {
                         guard let name = self.renamed[list[i].key] else { continue }
                         if list[i].name == name { self.renamed[list[i].key] = nil } else { list[i].name = name }
@@ -308,10 +317,10 @@ final class Store: ObservableObject {
             let lock = NSLock()
             DispatchQueue.concurrentPerform(iterations: homes.count) { i in
                 // Trouble with one account shouldn't hide its agents, or anyone else's.
-                let list = (try? list(in: homes[i])) ?? lock.withLock { last[homes[i]] } ?? []
+                let list = (try? everything(in: homes[i])) ?? lock.withLock { last[homes[i]] } ?? []
                 lock.withLock { others[i] = list; last[homes[i]] = list }
             }
-            var all = try list(in: nil)
+            var all = try everything(in: nil)
             let more = others.flatMap { $0 }
             if !more.isEmpty {
                 let me = Accounts.email(in: nil).map(Account.short)
@@ -320,7 +329,7 @@ final class Store: ObservableObject {
             }
             all.sort { ($0.startedAt ?? 0, $0.key) > ($1.startedAt ?? 0, $1.key) }
             // While an agent moves to another account it's briefly on both. Show the one that's running.
-            let ids = Dictionary(grouping: all, by: \.key).filter { $1.count > 1 }.compactMapValues { $0.first { $0.pid != nil } ?? $0.first }
+            let ids = Dictionary(grouping: all.filter { $0.id != nil }, by: \.key).filter { $1.count > 1 }.compactMapValues { $0.first { $0.pid != nil } ?? $0.first }
             return ids.isEmpty ? all : all.filter { a in ids[a.key].map { $0.home == a.home } ?? true }
         }
     }
@@ -328,12 +337,15 @@ final class Store: ObservableObject {
     /// The last list from each of the other accounts.
     private static var last: [URL: [Agent]] = [:]
 
-    static func list(in home: URL?) throws -> [Agent] {
+    static func list(in home: URL?) throws -> [Agent] { try everything(in: home).filter { $0.id != nil } }
+
+    private static func everything(in home: URL?) throws -> [Agent] {
         let data = try run(["agents", "--json", "--all"], extra: home.map { ["CLAUDE_CONFIG_DIR": $0.path] } ?? [:])
         let account = home.flatMap { Accounts.email(in: $0) }.map(Account.short)
-        return try JSONDecoder().decode([Agent].self, from: data).filter { $0.id != nil }.map {
+        return try JSONDecoder().decode([Agent].self, from: data).map {
             var a = $0
             (a.home, a.account) = (home, account)
+            if a.id != nil, a.isNew, let title = AgentMove.title(of: a) { a.name = title }
             if a.group == .needsYou { a.isIdle = AgentNote.load(a)?.isIdle == true }
             return a
         }
