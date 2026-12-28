@@ -364,7 +364,7 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
 
     func focusTerminal() { if let term = terminals[store.selection] { window?.makeFirstResponder(term) } }
 
-    private func updateTitle() {
+    func updateTitle() {
         switch store.selection {
         case .home: window?.title = "Agent view"
         case .agent(let id): window?.title = store.agent(id)?.title ?? id
@@ -376,24 +376,46 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     /// (the agent already has its own environment) to open instantly.
     /// $1 is `arg` and $2 the claude binary, passed as arguments and never spliced into the command.
     /// Anything in `extra` follows as $3 and up.
-    private func launch(_ pane: Pane, _ command: String?, arg: String = "", extra: [String] = [], cwd: String?, login: Bool = true) {
+    private func launch(_ pane: Pane, _ command: String?, arg: String = "", extra: [String] = [], cwd: String?, login: Bool = true,
+                        restore: Bool = false) {
         let term = LocalProcessTerminalView(frame: content.terminalFrame)
         term.processDelegate = self
         style(term, Themes.shared.current)
         term.optionAsMetaKey = true
         terminals[pane] = term
         store.opened.insert(pane)
-        start(term, command, arg: arg, extra: extra, cwd: cwd, login: login)
+        var keep: UUID?
+        if case .local(let id) = pane { keep = id }
+        start(term, command, arg: arg, extra: extra, cwd: cwd, login: login, keep: keep, restore: restore)
+    }
+
+    /// Brings back the terminals that kept running after the app was last closed.
+    func restoreTerminals() {
+        let running = Keeper.running()
+        store.locals = running
+        for s in running { launch(.local(s.id), nil, cwd: s.cwd, restore: true) }
+    }
+
+    /// Ends every terminal before the app quits.
+    func endTerminals() {
+        let ids = store.locals.map(\.id)
+        DispatchQueue.concurrentPerform(iterations: ids.count) { Keeper.run("kill", ids[$0]) }
+        store.locals = []
     }
 
     private func start(_ term: LocalProcessTerminalView, _ command: String?, arg: String = "", extra: [String] = [], cwd: String?,
-                       login: Bool, pauseOnError: Bool = true) {
+                       login: Bool, pauseOnError: Bool = true, keep: UUID? = nil, restore: Bool = false) {
         var dir = cwd ?? NSHomeDirectory()
         if !FileManager.default.fileExists(atPath: dir) { dir = NSHomeDirectory() }
         let args = command.map {
             [login ? "-lic" : "-fc", $0 + (pauseOnError ? " || { print; read -sk '?Exited with an error. Press any key to close.' }" : ""), "zsh", arg, Store.claudePath] + extra
         } ?? ["-li"]
-        term.startProcess(executable: "/bin/zsh", args: args,
+        var program = "/bin/zsh", all = args
+        if let keep, let helper = Keeper.helper {
+            program = helper
+            all = restore ? ["attach", Keeper.socket(keep)] : ["open", Keeper.socket(keep), "/bin/zsh"] + args
+        }
+        term.startProcess(executable: program, args: all,
                           environment: Store.environment.map { "\($0.key)=\($0.value)" },
                           execName: nil, currentDirectory: dir)
     }
@@ -401,14 +423,19 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     func close(_ pane: Pane) {
         guard let term = terminals[pane] else { return }
         term.processDelegate = nil
-        term.terminate()
+        if case .local(let id) = pane, Keeper.helper != nil {
+            // Stopping only what's on screen here would leave the terminal running.
+            DispatchQueue.global().async { Keeper.run("kill", id) }
+        } else {
+            term.terminate()
+        }
         forget(pane)
     }
 
     /// Kills a terminal, asking first only when a program is still running in it.
     func requestClose(_ pane: Pane) {
-        guard case .local = pane, let term = terminals[pane], let window,
-              Self.hasChildren(term.process.shellPid) else { return close(pane) }
+        guard case .local(let id) = pane, let term = terminals[pane], let window,
+              Self.hasChildren(Keeper.pid(id) ?? term.process.shellPid) else { return close(pane) }
         let alert = NSAlert()
         alert.messageText = "Kill this terminal?"
         alert.informativeText = "Something is still running in it and will be ended."
@@ -672,6 +699,9 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         if case .agent(let id) = store.selection, let a = store.agent(id) {
             command("Rename \(a.title)", "pencil", "") { [weak self] in self?.startRename(id) }
         }
+        if case .local(let id) = store.selection, let s = store.locals.first(where: { $0.id == id }) {
+            command("Rename \(s.title)", "pencil", "") { [weak self] in self?.startRename(id.uuidString) }
+        }
         command("Agent View", "square.grid.2x2", "⌘0") { [weak self] in self?.open(.home) }
         command("New Claude…", "plus", "⌘N") { [weak self] in self?.newClaude(in: nil) }
         command("New Shell", "terminal", "⌘T") { [weak self] in self?.newShell(in: nil) }
@@ -781,6 +811,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         main = MainController(store: store, extensions: extensions)
         buildMenu()
         main.showWindow(nil)
+        main.restoreTerminals()
         main.open(.home)
         store.start()
         extensions.start()
@@ -810,6 +841,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidBecomeActive(_ n: Notification) {
         store.refresh()
         main.appBecameActive()
+        extensions.checkPanel()
     }
     func applicationDidResignActive(_ n: Notification) {
         main.appResignedActive()
@@ -822,15 +854,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return true
     }
 
-    /// Background agents survive quitting; terminals started here do not.
+    /// Background agents always survive quitting. Terminals do if you want them to.
     func applicationShouldTerminate(_ s: NSApplication) -> NSApplication.TerminateReply {
-        guard !store.locals.isEmpty else { return .terminateNow }
+        let n = store.locals.count
+        // Logging out or restarting ends them anyway, so don't hold that up with a question.
+        let leaving = NSAppleEventManager.shared().currentAppleEvent?.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason)) != nil
+        guard n > 0, !leaving else { return .terminateNow }
         let alert = NSAlert()
-        alert.messageText = "Quit and end \(store.locals.count) open terminal(s)?"
-        alert.informativeText = "Background agents keep running. Only sessions listed under Terminals are ended."
-        alert.addButton(withTitle: "Quit")
-        alert.addButton(withTitle: "Cancel")
-        return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+        alert.messageText = n == 1 ? "Keep your terminal running?" : "Keep your \(n) terminals running?"
+        alert.informativeText = Keeper.helper == nil
+            ? "They end when EasyClaude quits. Background agents keep running."
+            : "They'll be here when you open EasyClaude again, until you restart the Mac. Background agents keep running either way."
+        if Keeper.helper != nil { alert.addButton(withTitle: "Keep Running") }
+        alert.addButton(withTitle: n == 1 ? "End It" : "End Them")
+        let cancel = alert.addButton(withTitle: "Cancel")
+        cancel.keyEquivalent = "\u{1b}"
+        let answer = alert.runModal()
+        if answer == .alertFirstButtonReturn, Keeper.helper != nil { return .terminateNow }
+        if answer == (Keeper.helper == nil ? .alertFirstButtonReturn : .alertSecondButtonReturn) {
+            main.endTerminals()
+            return .terminateNow
+        }
+        return .terminateCancel
     }
 
     private func buildMenu() {

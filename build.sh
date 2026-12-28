@@ -4,22 +4,24 @@
 #   ./build.sh --release  build a universal, Developer ID signed zip in dist/
 set -euo pipefail
 cd "${0:A:h}"
-VERSION=1.5.1
+VERSION=1.6.0
 APP=dist/EasyClaude.app
 
 rm -rf $APP
 mkdir -p $APP/Contents/{MacOS,Resources}
 if [[ ${1:-} == --release ]]; then
   # Built one at a time: a combined --arch build fails on SwiftTerm's build plugin.
-  BINS=()
+  BINS=() KEEPERS=()
   for arch in arm64 x86_64; do
     swift build -c release --triple $arch-apple-macosx13.0
     BINS+=("$(swift build -c release --triple $arch-apple-macosx13.0 --show-bin-path)/EasyClaude")
+    KEEPERS+=("${BINS[-1]:h}/keeper")
   done
   lipo -create $BINS -output $APP/Contents/MacOS/EasyClaude
+  lipo -create $KEEPERS -output $APP/Contents/MacOS/keeper
 else
   swift build -c release
-  cp "$(swift build -c release --show-bin-path)/EasyClaude" $APP/Contents/MacOS/
+  cp "$(swift build -c release --show-bin-path)"/{EasyClaude,keeper} $APP/Contents/MacOS/
 fi
 cp AppIcon.icns LICENSE THIRD_PARTY_LICENSES $APP/Contents/Resources/
 cp -R extensions themes $APP/Contents/Resources/
@@ -41,7 +43,7 @@ cat > $APP/Contents/Info.plist <<P
 P
 
 if [[ ${1:-} == --release ]]; then
-  codesign --force --options runtime --timestamp --sign "${SIGN_ID:-Developer ID Application}" $APP
+  codesign --force --options runtime --timestamp --sign "${SIGN_ID:-Developer ID Application}" $APP/Contents/MacOS/keeper $APP
   ZIP=dist/EasyClaude.zip   # no version, so the "latest" download link never changes
   rm -f $ZIP
   ditto -c -k --keepParent $APP $ZIP
@@ -60,7 +62,7 @@ fi
 # Without a signing certificate, fall back to an ad-hoc signature.
 ID=${SIGN_ID:-Apple Development}
 security find-identity -v -p codesigning | grep -q "$ID" || ID=-
-codesign --force --sign "$ID" $APP
+codesign --force --sign "$ID" $APP/Contents/MacOS/keeper $APP
 mkdir -p ~/Applications
 # Replace rather than overwrite, so a running copy keeps its own files until reopened.
 rm -rf ~/Applications/EasyClaude.app

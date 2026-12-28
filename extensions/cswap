@@ -65,14 +65,17 @@ function run(argv) {
   const short = a => a.alias || a.email.split("@")[0]
   const name = a => all.filter(b => short(b) === short(a)).length > 1 ? `${short(a)} #${a.number}` : short(a)
   const active = all.find(a => a.number === data.activeAccountNumber)
-  const used = u => u && u.fiveHour ? `5h ${Math.round(u.fiveHour.pct)}%` + (u.sevenDay ? `, week ${Math.round(u.sevenDay.pct)}%` : "") : ""
+  // cswap needs a moment to fetch the limits of an account that was just added.
+  const waiting = a => a.usageStatus === "unavailable" && !a.usage
+  const limits = u => u && u.fiveHour ? `5h ${Math.round(u.fiveHour.pct)}%` + (u.sevenDay ? `, week ${Math.round(u.sevenDay.pct)}%` : "") : ""
+  const used = a => waiting(a) ? "checking…" : limits(a.usage)
 
   const accounts = all.map(a => {
     if (a.usageStatus === "relogin_required")
       return { title: `Sign In to ${name(a)} Again…`, terminal: ["cswap", "login", String(a.number)] }
-    if (a === active) return { title: name(a), detail: used(a.usage), active: true }
+    if (a === active) return { title: name(a), detail: used(a), active: true }
     return {
-      title: `Switch to ${name(a)}`, detail: used(a.usage), action: String(a.number),
+      title: `Switch to ${name(a)}`, detail: used(a), action: String(a.number),
       confirm: "Claude Code on this Mac will use this account from now on.",
     }
   })
@@ -90,5 +93,5 @@ function run(argv) {
     { title: "Add a Token or API Key…", icon: "key", terminal: ["cswap", "add-token"] },
     { title: "Manage Accounts…", icon: "slider.horizontal.3", terminal: ["cswap", "tui"] },
   ] })
-  return JSON.stringify({ ...about, items })
+  return JSON.stringify({ ...about, refresh: all.some(waiting) ? 10 : 60, items })
 }

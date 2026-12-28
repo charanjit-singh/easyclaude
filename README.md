@@ -138,7 +138,7 @@ cheers when an agent finishes. Touch the bar to get your buttons back, or turn i
 | **Pinning** | Keep the agents you care about on top, in the sidebar and on the Touch Bar |
 | **The real Claude Code** | Your own `claude` in a real terminal, with your settings, plugins and login |
 | **Agents that outlive the window** | Close a pane or quit the app and background agents keep running |
-| **Shells too** | Open a terminal or a new Claude in any project folder |
+| **Terminals that stay** | Open a shell or a new Claude in any folder, name it, and keep it running after you quit |
 | **Usage at a glance** | Your 5-hour and weekly limits, in the sidebar and on the Touch Bar |
 | **Rename** | Click the pencil beside an agent. It renames the real Claude session |
 | **Several accounts** | Add and switch Claude accounts with [cswap](https://pypi.org/project/claude-swap/), if you use it |
@@ -179,6 +179,7 @@ where you trust the project, because Claude will then run commands and edit file
 About 4500 lines of Swift, with [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) as the terminal.
 
 - The sidebar reads `claude agents --json` every few seconds.
+- Terminals run in a small helper, so they can carry on after you quit. They end when you restart the Mac.
 - Opening an agent runs `claude attach <id>`, so closing the pane only detaches.
 - EasyClaude itself has no accounts, analytics or network requests. Claude Code, cswap and any extensions you add may connect on their own.
 - Covering the full Touch Bar relies on a private macOS call. If Apple removes it, the app uses the normal, narrower area.

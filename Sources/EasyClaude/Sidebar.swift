@@ -11,6 +11,7 @@ protocol SidebarActions: AnyObject {
     func showReply(_ id: String)
     func startRename(_ id: String)
     func rename(_ id: String, to name: String?)
+    func rename(terminal id: UUID, to name: String?)
 }
 
 struct Sidebar: View {
@@ -45,10 +46,18 @@ struct Sidebar: View {
                         header("Terminals", store.locals.count)
                         ForEach(store.locals.filter { isShown(.local($0.id), in: "Terminals") }, id: \.id) { s in
                             let pane = Pane.local(s.id)
-                            row(pane, s.title, icon: s.isClaude ? "sparkle" : "terminal",
-                                buttonIcon: "xmark", buttonHelp: "Kill terminal (⌘W)",
-                                onButton: { actions?.requestClose(pane) })
-                            .contextMenu { Button("Kill Terminal") { actions?.requestClose(pane) } }
+                            if store.editing == s.id.uuidString {
+                                NameField(name: s.title) { actions?.rename(terminal: s.id, to: $0) }
+                            } else {
+                                row(pane, s.title, icon: s.isClaude ? "sparkle" : "terminal",
+                                    buttonIcon: "xmark", buttonHelp: "Kill terminal (⌘W)",
+                                    onRename: { actions?.startRename(s.id.uuidString) },
+                                    onButton: { actions?.requestClose(pane) })
+                                .contextMenu {
+                                    Button("Rename…") { actions?.startRename(s.id.uuidString) }
+                                    Button("Kill Terminal") { actions?.requestClose(pane) }
+                                }
+                            }
                         }
                     }
                 }

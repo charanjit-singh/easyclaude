@@ -251,11 +251,23 @@ final class ReplyLine {
 }
 
 extension MainController {
+    func rename(terminal id: UUID, to name: String?) {
+        store.editing = nil
+        focusTerminal()
+        guard let name = name.map(Self.tidy), !name.isEmpty, let i = store.locals.firstIndex(where: { $0.id == id }) else { return }
+        store.locals[i].title = name
+        updateTitle()
+    }
+
+    private static func tidy(_ name: String) -> String {
+        String(name.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(60))
+    }
+
     func rename(_ id: String, to name: String?) {
         store.editing = nil
         focusTerminal()
         guard let agent = store.agent(id), let name else { return }
-        let new = String(name.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(60))
+        let new = Self.tidy(name)
         guard !new.isEmpty, new != agent.title else { return }
         store.setName(id, new)
         Task { @MainActor [weak self] in

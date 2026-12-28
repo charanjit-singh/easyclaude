@@ -38,9 +38,9 @@ enum Pane: Hashable {
     case local(UUID)
 }
 
-struct LocalSession: Equatable {
+struct LocalSession: Equatable, Codable {
     let id: UUID
-    let title: String
+    var title: String
     let cwd: String
     let isClaude: Bool
 }
@@ -50,7 +50,7 @@ final class Store: ObservableObject {
     @Published private(set) var agents: [Agent] = []
     @Published private(set) var pins: [String] = UserDefaults.standard.stringArray(forKey: "pins") ?? []
     @Published private(set) var error: String?
-    @Published var locals: [LocalSession] = []
+    @Published var locals: [LocalSession] = [] { didSet { if locals != oldValue { Keeper.save(locals) } } }
     @Published var selection: Pane = .home
     @Published var opened: Set<Pane> = []
     /// True while Command is held, to show each agent's number.

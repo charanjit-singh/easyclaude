@@ -8,6 +8,7 @@ let package = Package(
         .package(url: "https://github.com/migueldeicaza/SwiftTerm", from: "1.2.0")
     ],
     targets: [
-        .executableTarget(name: "EasyClaude", dependencies: ["SwiftTerm"])
+        .executableTarget(name: "EasyClaude", dependencies: ["SwiftTerm"]),
+        .executableTarget(name: "keeper")
     ]
 )

@@ -176,6 +176,9 @@ final class ExtensionHost: ObservableObject {
         refreshPanel()
     }
 
+    /// Something may have changed while another app was in front.
+    func checkPanel() { nextPanel = .distantPast }
+
     private func refreshPanel() {
         guard let e = openExt, !pages.isEmpty || output[e.id]?.lazy == true else { return }
         nextPanel = .distantFuture
