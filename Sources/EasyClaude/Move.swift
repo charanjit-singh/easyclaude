@@ -221,7 +221,7 @@ extension MainController {
         }
     }
 
-    private func explain(_ title: String, _ text: String) {
+    func explain(_ title: String, _ text: String) {
         guard let window else { return }
         let alert = NSAlert()
         alert.messageText = title

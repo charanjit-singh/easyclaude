@@ -340,7 +340,8 @@ final class Store: ObservableObject {
     }
 
     @discardableResult
-    static func run(_ args: [String], executable: URL = URL(fileURLWithPath: claudePath), extra: [String: String] = [:]) throws -> Data {
+    static func run(_ args: [String], executable: URL = URL(fileURLWithPath: claudePath), extra: [String: String] = [:],
+                    timeout: Double = 20, errors: Bool = false) throws -> Data {
         let p = Process()
         p.executableURL = executable
         p.arguments = args
@@ -348,12 +349,12 @@ final class Store: ObservableObject {
         p.currentDirectoryURL = URL(fileURLWithPath: NSHomeDirectory())
         let out = Pipe()
         p.standardOutput = out
-        p.standardError = FileHandle.nullDevice
+        p.standardError = errors ? out : FileHandle.nullDevice
         p.standardInput = FileHandle.nullDevice
         try p.run()
         // A hung CLI must not freeze the sidebar for good.
         let watchdog = DispatchWorkItem { if p.isRunning { p.terminate() } }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 20, execute: watchdog)
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: watchdog)
         let data = out.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         watchdog.cancel()

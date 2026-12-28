@@ -10,6 +10,10 @@ struct AgentNote: Decodable {
     var suggestedReply: String?
     var output: Output?
     var linkScanPath: String?
+    struct Running: Decodable { let kinds: [String]? }
+    var inFlight: Running?
+    /// Running things that don't survive a restart, unlike plain commands.
+    var watches: Bool { !Set(inFlight?.kinds ?? []).isDisjoint(with: ["monitor", "session_cron", "in_process_teammate"]) }
 
     var isIdle: Bool { needs == "send a prompt to start" }
 

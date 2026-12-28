@@ -138,6 +138,7 @@ cheers when an agent finishes. Touch the bar to get your buttons back, or turn i
 | **Pinning** | Keep the agents you care about on top, in the sidebar and on the Touch Bar |
 | **The real Claude Code** | Your own `claude` in a real terminal, with your settings, plugins and login |
 | **Agents that outlive the window** | Close a pane or quit the app and background agents keep running |
+| **Claude updates** | When a new Claude is out, **Update Claude** appears at the top right. A session still on the old version then shows **Restart to update**. Sleeping agents stay asleep |
 | **An account per session** | With several accounts in cswap, <kbd>⌘</kbd> <kbd>N</kbd> asks which one to use, or picks the one with most left. All agents stay in one list, and right-clicking one moves it to another account and back. Needs cswap 1.8 or later, connected in the Accounts panel |
 | **Terminals that stay** | Open a shell or a new Claude in any folder, name it, and keep it running after you quit |
 | **Usage at a glance** | Your 5-hour and weekly limits, in the sidebar and on the Touch Bar |
@@ -184,7 +185,7 @@ About 4900 lines of Swift and a small C helper, with [SwiftTerm](https://github.
 - The sidebar reads `claude agents --json` every few seconds.
 - Terminals run in a small helper, so they can carry on after you quit. They end when you restart the Mac.
 - Opening an agent runs `claude attach <id>`, so closing the pane only detaches.
-- EasyClaude itself has no accounts, analytics or network requests. Claude Code, cswap and any extensions you add may connect on their own.
+- EasyClaude itself has no accounts or analytics. Its only network request looks up the newest Claude version, a few times a day. Claude Code, cswap and any extensions you add may connect on their own.
 - Covering the full Touch Bar relies on a private macOS call. If Apple removes it, the app uses the normal, narrower area.
 
 **Brightness and volume buttons missing after a crash?** Run `killall ControlStrip`, then switch to EasyClaude and back.

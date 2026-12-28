@@ -79,6 +79,8 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     private let backdrop = BackdropView()
     private let splitView = SeamlessSplitView()
     private let retroButtons = NSTitlebarAccessoryViewController()
+    let update = ClaudeUpdate()
+    private let updateButton = NSTitlebarAccessoryViewController()
     private var bag = Set<AnyCancellable>()
     private var sidebarPane: NSSplitViewItem?
     private var panelPane: NSSplitViewItem?
@@ -181,6 +183,17 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         retroButtons.view = buttons
         retroButtons.layoutAttribute = .trailing
         window.addTitlebarAccessoryViewController(retroButtons)
+        let button = NSHostingView(rootView: UpdateButton(update: update, store: store) { [weak self] in self?.updateOrRestart(nil) })
+        button.frame.size = NSSize(width: 150, height: 28)
+        updateButton.view = button
+        updateButton.layoutAttribute = .trailing
+        window.addTitlebarAccessoryViewController(updateButton)
+        store.objectWillChange.merge(with: update.objectWillChange).receive(on: RunLoop.main).sink { [weak self] _ in
+            guard let self else { return }
+            let hide = UpdateButton.title(self.update, self.store) == nil // hidden, so that corner still drags the window
+            if self.updateButton.isHidden != hide { self.updateButton.isHidden = hide }
+        }.store(in: &bag)
+        updateButton.isHidden = true
         Themes.shared.$current.sink { [weak self] in self?.apply($0) }.store(in: &bag)
         wheel.prepare = { [weak self] in self?.wheelContent() }
         wheel.choose = { [weak self] in self?.choose($0) }
@@ -205,7 +218,8 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         for b in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
             window?.standardWindowButton(b)?.isHidden = t.windowButtons != nil
         }
-        retroButtons.view.isHidden = t.windowButtons == nil // hidden, so that corner still drags the window
+        retroButtons.view.frame.size.width = t.windowButtons == nil ? 0 : 84
+        retroButtons.isHidden = t.windowButtons == nil // hidden, so that corner still drags the window
         terminals.values.forEach { style($0, t) }
     }
 
@@ -805,6 +819,7 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
                 command("New Shell in \(a.folder)", "terminal", "") { [weak self] in self?.newShell(in: cwd) }
             }
         }
+        if let title = UpdateButton.title(update, store) { command(title, "arrow.down.circle", "") { [weak self] in self?.updateOrRestart(nil) } }
         command("Toggle Sidebar", "sidebar.left", "⌘B") { [weak self] in self?.flipSidebar(nil) }
         command("Toggle Panel", "sidebar.right", "⌘I") { [weak self] in self?.flipPanel(nil) }
         for t in Themes.shared.all where t.id != Themes.shared.current.id {
@@ -908,6 +923,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         main.showWindow(nil)
         main.restoreTerminals()
         store.start()
+        main.update.start()
         main.openLast()
         extensions.start()
         store.$agents.receive(on: RunLoop.main).sink { [weak self] _ in
