@@ -13,6 +13,8 @@ struct Agent: Decodable, Equatable {
     var home: URL?
     /// Whose account it runs on. Nil when there's only one, so there's nothing to tell apart.
     var account: String?
+    /// Only waiting for something to do, like one that was just started or moved. Claude calls that blocked too.
+    var isIdle = false
 
     private enum CodingKeys: String, CodingKey { case id, name, cwd, state, status, pid, startedAt }
     /// Points Claude at the right account.
@@ -28,7 +30,7 @@ struct Agent: Decodable, Equatable {
     enum Group: Int, CaseIterable { case needsYou, working, done }
     var group: Group {
         switch state {
-        case "blocked": return .needsYou
+        case "blocked": return isIdle ? .done : .needsYou
         case "working": return .working
         default: return status == "busy" ? .working : .done
         }
@@ -332,6 +334,7 @@ final class Store: ObservableObject {
         return try JSONDecoder().decode([Agent].self, from: data).filter { $0.id != nil }.map {
             var a = $0
             (a.home, a.account) = (home, account)
+            if a.group == .needsYou { a.isIdle = AgentNote.load(a)?.isIdle == true }
             return a
         }
     }

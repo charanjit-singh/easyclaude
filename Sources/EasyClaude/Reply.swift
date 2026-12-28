@@ -11,6 +11,8 @@ struct AgentNote: Decodable {
     var output: Output?
     var linkScanPath: String?
 
+    var isIdle: Bool { needs == "send a prompt to start" }
+
     static let configFolder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"] ?? NSHomeDirectory() + "/.claude")
 
     static func load(_ agent: Agent) -> AgentNote? {
@@ -86,6 +88,7 @@ final class ReplyModel: ObservableObject {
     }
     var question: String {
         if case .question(_, let about) = prompt, !about.isEmpty { return about }
+        if note?.isIdle == true { return "Ready for its next message." }
         return note?.needs ?? note?.output?.result ?? note?.detail ?? "\(agent.title) hasn't said what it needs."
     }
     var hint: String? {
