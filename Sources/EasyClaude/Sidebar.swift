@@ -49,7 +49,7 @@ struct Sidebar: View {
                             if store.editing == s.id.uuidString {
                                 NameField(name: s.title) { actions?.rename(terminal: s.id, to: $0) }
                             } else {
-                                row(pane, s.title, icon: s.isClaude ? "sparkle" : "terminal",
+                                row(pane, s.title, account: s.account, icon: s.isClaude ? "sparkle" : "terminal",
                                     buttonIcon: "xmark", buttonHelp: "End terminal (⌘W)",
                                     onRename: { actions?.startRename(s.id.uuidString) },
                                     onButton: { actions?.requestClose(pane) })
@@ -117,10 +117,10 @@ struct Sidebar: View {
         !store.collapsed.contains(title) || store.selection == pane
     }
 
-    private func row(_ pane: Pane, _ title: String, detail: String? = nil, icon: String? = nil,
+    private func row(_ pane: Pane, _ title: String, detail: String? = nil, account: String? = nil, isOther: Bool = true, icon: String? = nil,
                      group: Agent.Group? = nil, asleep: Bool = false, buttonIcon: String? = nil, buttonHelp: String = "",
                      onReply: (() -> Void)? = nil, onRename: (() -> Void)? = nil, onButton: @escaping () -> Void = {}) -> some View {
-        Row(title: title, detail: detail, icon: icon, group: group, asleep: asleep,
+        Row(title: title, detail: store.showAccounts ? account.map(Account.label) ?? detail : detail, account: account, isOther: isOther, detailFirst: store.showAccounts && account != nil, icon: icon, group: group, asleep: asleep,
             selected: store.selection == pane, glass: glass,
             buttonIcon: buttonIcon, buttonHelp: buttonHelp,
             onReply: onReply, onRename: onRename, onButton: onButton, onOpen: { actions?.open(pane) })
@@ -136,7 +136,7 @@ struct Sidebar: View {
                 if store.editing == a.key {
                     NameField(name: a.title) { actions?.rename(a.key, to: $0) }
                 } else {
-                row(pane, a.title, detail: number(a) ?? (a.cwd == NSHomeDirectory() ? "~" : a.folder), group: a.group, asleep: a.isAsleep,
+                row(pane, a.title, detail: number(a) ?? (a.cwd == NSHomeDirectory() ? "~" : a.folder), account: a.account, isOther: a.home != nil, group: a.group, asleep: a.isAsleep,
                     buttonIcon: isPinned ? "pin.slash" : "pin", buttonHelp: isPinned ? "Unpin" : "Pin",
                     onReply: a.group == .needsYou ? { actions?.showReply(a.key) } : nil,
                     onRename: { actions?.startRename(a.key) },
@@ -233,6 +233,11 @@ private struct GroupHeader: View {
 private struct Row: View {
     let title: String
     let detail: String?
+    let account: String?
+    /// On another account than the one in use, which is worth pointing out.
+    let isOther: Bool
+    /// Shorten the title rather than leave the detail out.
+    let detailFirst: Bool
     let icon: String?
     let group: Agent.Group?
     let asleep: Bool
@@ -262,12 +267,17 @@ private struct Row: View {
                 .font(theme.font(13, selected ? .semibold : .regular))
                 .foregroundColor(ink.opacity(theme.look == .glass ? brightness : max(brightness, 0.75)))
                 .lineLimit(1)
-                .layoutPriority(1)
+                .layoutPriority(detailFirst ? 0 : 1)
             Spacer(minLength: 6)
-            if hover, let buttonIcon {
+            if hover, !detailFirst, let buttonIcon {
+                if let account, isOther {
+                    Text(Account.label(account)).font(theme.font(11)).lineLimit(1).foregroundColor(ink.opacity(theme.faint(0.5)))
+                }
                 if let onReply { button("arrowshape.turn.up.left", "Reply without opening", onReply) }
                 if let onRename { button("pencil", "Rename", onRename) }
                 button(buttonIcon, buttonHelp, onButton)
+            } else if detailFirst, let detail {
+                Text(detail).font(theme.font(11)).foregroundColor(ink.opacity(theme.faint(0.5))).fixedSize()
             } else if let detail, detail != title {
                 // Show the folder whole or not at all.
                 ViewThatFits(in: .horizontal) {
@@ -277,7 +287,7 @@ private struct Row: View {
             }
         }
         .padding(.leading, 9)
-        .padding(.trailing, hover && buttonIcon != nil ? 6 : 10)
+        .padding(.trailing, hover && !detailFirst && buttonIcon != nil ? 6 : 10)
         .frame(height: 30)
         .background {
             if selected {
@@ -289,7 +299,7 @@ private struct Row: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: onOpen)
         .onHover { hover = $0 }
-        .help(detail.map { "\(title) in \($0)" } ?? title)
+        .help((detail.map { "\(title) in \($0)" } ?? title) + (account.map { "\nAccount: \($0)" } ?? ""))
     }
 
     private func button(_ icon: String, _ help: String, _ action: @escaping () -> Void) -> some View {

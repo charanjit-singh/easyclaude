@@ -55,13 +55,13 @@ To update, download it again and replace the old app.
 
 ### Build from source
 
-Needs Xcode. This installs to `~/Applications`:
+Needs Xcode. This installs to your Applications folder:
 
 ```sh
 git clone https://github.com/charanjit-singh/easyclaude.git
 cd easyclaude
 ./build.sh
-open ~/Applications/EasyClaude.app
+open -a EasyClaude
 ```
 
 ## Stop checking on your agents
@@ -138,6 +138,7 @@ cheers when an agent finishes. Touch the bar to get your buttons back, or turn i
 | **Pinning** | Keep the agents you care about on top, in the sidebar and on the Touch Bar |
 | **The real Claude Code** | Your own `claude` in a real terminal, with your settings, plugins and login |
 | **Agents that outlive the window** | Close a pane or quit the app and background agents keep running |
+| **An account per session** | With several accounts in cswap, <kbd>⌘</kbd> <kbd>N</kbd> asks which one to use, or picks the one with most left. All agents stay in one list |
 | **Terminals that stay** | Open a shell or a new Claude in any folder, name it, and keep it running after you quit |
 | **Usage at a glance** | Your 5-hour and weekly limits, in the sidebar and on the Touch Bar |
 | **Rename** | Click the pencil beside an agent or a terminal. For agents, it renames the real Claude session |
@@ -162,7 +163,9 @@ No Touch Bar? The sidebar, shortcuts and Dock badge work on any Mac.
 | <kbd>⌘</kbd> <kbd>0</kbd> | Agent view |
 | <kbd>⌘</kbd> <kbd>D</kbd> | Pin or unpin |
 | <kbd>⌘</kbd> <kbd>N</kbd> | New Claude in a folder |
+| <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>N</kbd> | New Claude, choosing the account again |
 | <kbd>⌘</kbd> <kbd>T</kbd> | New shell |
+| Hold <kbd>⌥</kbd> | See which account each agent uses |
 | <kbd>⌘</kbd> <kbd>W</kbd> | Detach from an agent, or end a terminal (it asks first) |
 | <kbd>⌘</kbd> <kbd>B</kbd> | Show or hide the sidebar |
 | <kbd>⌘</kbd> <kbd>I</kbd> | Show or hide the panel |

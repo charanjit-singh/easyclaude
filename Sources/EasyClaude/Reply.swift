@@ -13,9 +13,10 @@ struct AgentNote: Decodable {
 
     static let configFolder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"] ?? NSHomeDirectory() + "/.claude")
 
-    static func load(_ id: String) -> AgentNote? {
+    static func load(_ agent: Agent) -> AgentNote? {
+        let id = agent.key
         guard !id.isEmpty, id.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" }) else { return nil }
-        let file = configFolder.appendingPathComponent("jobs/\(id)/state.json")
+        let file = (agent.home ?? configFolder).appendingPathComponent("jobs/\(id)/state.json")
         return (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(AgentNote.self, from: $0) }
     }
 }
@@ -76,7 +77,7 @@ final class ReplyModel: ObservableObject {
     init(agent: Agent, remaining: Int) {
         self.agent = agent
         self.remaining = remaining
-        note = AgentNote.load(agent.key)
+        note = AgentNote.load(agent)
     }
 
     var answers: [(Int, String)] {

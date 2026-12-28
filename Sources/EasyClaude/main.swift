@@ -102,7 +102,9 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         }
         extensions.session = { [weak store] in
             switch store?.selection {
-            case .agent(let id): ["EASYCLAUDE_AGENT": id, "EASYCLAUDE_FOLDER": store?.agent(id)?.cwd ?? ""]
+            case .agent(let id):
+                ["EASYCLAUDE_AGENT": id, "EASYCLAUDE_FOLDER": store?.agent(id)?.cwd ?? "",
+                 "EASYCLAUDE_CONFIG": (store?.agent(id)?.home ?? AgentNote.configFolder).path]
             case .local(let id): ["EASYCLAUDE_FOLDER": store?.locals.first { $0.id == id }?.cwd ?? ""]
             default: [:]
             }
@@ -298,7 +300,7 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
             case .home:
                 launch(pane, "\"$2\" agents" + Store.permissionFlag, cwd: nil)
             case .agent(let id):
-                launch(pane, "\"$2\" attach \"$1\"", arg: id, cwd: store.agent(id)?.cwd, login: false)
+                launch(pane, "\"$2\" attach \"$1\"", arg: id, cwd: store.agent(id)?.cwd, login: false, env: store.agent(id)?.environment ?? [:])
             case .local:
                 return
             }
@@ -377,7 +379,7 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     /// $1 is `arg` and $2 the claude binary, passed as arguments and never spliced into the command.
     /// Anything in `extra` follows as $3 and up.
     private func launch(_ pane: Pane, _ command: String?, arg: String = "", extra: [String] = [], cwd: String?, login: Bool = true,
-                        restore: Bool = false) {
+                        env: [String: String] = [:], restore: Bool = false) {
         let term = LocalProcessTerminalView(frame: content.terminalFrame)
         term.processDelegate = self
         style(term, Themes.shared.current)
@@ -386,7 +388,7 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         store.opened.insert(pane)
         var keep: UUID?
         if case .local(let id) = pane { keep = id }
-        start(term, command, arg: arg, extra: extra, cwd: cwd, login: login, keep: keep, restore: restore)
+        start(term, command, arg: arg, extra: extra, cwd: cwd, login: login, env: env, keep: keep, restore: restore)
     }
 
     /// Brings back the terminals that kept running after the app was last closed.
@@ -404,7 +406,7 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     }
 
     private func start(_ term: LocalProcessTerminalView, _ command: String?, arg: String = "", extra: [String] = [], cwd: String?,
-                       login: Bool, pauseOnError: Bool = true, keep: UUID? = nil, restore: Bool = false) {
+                       login: Bool, env: [String: String] = [:], pauseOnError: Bool = true, keep: UUID? = nil, restore: Bool = false) {
         var dir = cwd ?? NSHomeDirectory()
         if !FileManager.default.fileExists(atPath: dir) { dir = NSHomeDirectory() }
         let args = command.map {
@@ -416,7 +418,7 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
             all = restore ? ["attach", Keeper.socket(keep)] : ["open", Keeper.socket(keep), "/bin/zsh"] + args
         }
         term.startProcess(executable: program, args: all,
-                          environment: Store.environment.map { "\($0.key)=\($0.value)" },
+                          environment: Store.environment.merging(env) { $1 }.map { "\($0.key)=\($0.value)" },
                           execName: nil, currentDirectory: dir)
     }
 
@@ -467,8 +469,11 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
 
     func newShell(in cwd: String?) { addLocal(cwd ?? NSHomeDirectory(), claude: false) }
 
-    func newClaude(in cwd: String?) {
-        if let cwd { return addLocal(cwd, claude: true) }
+    /// `ask` shows the choice of account even if one is remembered for the folder.
+    func newClaude(in cwd: String?) { newClaude(in: cwd, ask: false) }
+    func newClaude(in cwd: String?, ask: Bool) {
+        if let cwd { return startClaude(in: cwd, ask: ask) }
+        Accounts.load { _ in } // ready by the time you've picked a folder
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -476,15 +481,19 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         panel.message = "Choose the project folder for the new Claude session"
         if let window {
             panel.beginSheetModal(for: window) { [weak self] r in
-                if r == .OK, let url = panel.url { self?.addLocal(url.path, claude: true) }
+                if r == .OK, let url = panel.url { self?.startClaude(in: url.path, ask: ask) }
             }
         }
     }
 
-    private func addLocal(_ cwd: String, claude: Bool) {
-        let s = LocalSession(id: UUID(), title: (cwd as NSString).lastPathComponent, cwd: cwd, isClaude: claude)
+    func addLocal(_ cwd: String, claude: Bool, account: Account? = nil) {
+        let s = LocalSession(id: UUID(), title: (cwd as NSString).lastPathComponent, cwd: cwd, isClaude: claude, account: account?.name)
         store.locals.append(s)
-        launch(.local(s.id), claude ? "\"$2\"" + Store.permissionFlag : nil, cwd: cwd)
+        if let account {
+            launch(.local(s.id), "shift 2; \"$@\"" + Store.permissionFlag, extra: Accounts.command(account), cwd: cwd)
+        } else {
+            launch(.local(s.id), claude ? "\"$2\"" + Store.permissionFlag : nil, cwd: cwd)
+        }
         show(.local(s.id))
     }
 
@@ -506,7 +515,7 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         alert.beginSheetModal(for: window) { [weak self] r in
             guard r == .alertFirstButtonReturn else { return }
             DispatchQueue.global().async {
-                let result = Result { try Store.run(["stop", agent.key]) }
+                let result = Result { try Store.run(["stop", agent.key], extra: agent.environment) }
                 DispatchQueue.main.async {
                     if case .failure(let e) = result { NSAlert(error: e).runModal() }
                     self?.store.refresh()
@@ -648,7 +657,7 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         // The same font, so it also has the same number of rows and columns (see fitHidden).
         style(term, Themes.shared.current)
         hidden.add(term)
-        start(term, "\"$2\" attach \"$1\"", arg: a.key, cwd: a.cwd, login: false, pauseOnError: false)
+        start(term, "\"$2\" attach \"$1\"", arg: a.key, cwd: a.cwd, login: false, env: a.environment, pauseOnError: false)
         return term
     }
 
@@ -753,6 +762,7 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     }
     @objc func togglePin(_ s: Any?) { if case .agent(let id) = store.selection { store.togglePin(id) } }
     @objc func menuNewClaude(_ s: Any?) { newClaude(in: nil) }
+    @objc func menuNewClaudeAs(_ s: Any?) { newClaude(in: nil, ask: true) }
     @objc func menuNewShell(_ s: Any?) { newShell(in: nil) }
     @objc func closePane(_ s: Any?) { if store.selection != .home { requestClose(store.selection) } }
     @objc func toggleBuddy(_ s: Any?) {
@@ -805,6 +815,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let store = Store()
     private let extensions = ExtensionHost()
     private var main: MainController!
+    private var accountsTimer: Timer?
     private var bag = Set<AnyCancellable>()
 
     func applicationDidFinishLaunching(_ n: Notification) {
@@ -822,6 +833,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] e in
             let held = e.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
             if let store = self?.store, store.showNumbers != held { store.showNumbers = held }
+            self?.optionHeld(e.modifierFlags.intersection(.deviceIndependentFlagsMask) == .option)
             if self?.main.window?.isKeyWindow == true { self?.main.wheel.modifiersChanged(e) }
             return e
         }
@@ -846,6 +858,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidResignActive(_ n: Notification) {
         main.appResignedActive()
         store.showNumbers = false
+        optionHeld(false)
+    }
+    /// Only after a moment, because Option is also used while typing.
+    private func optionHeld(_ held: Bool) {
+        accountsTimer?.invalidate()
+        guard held else { if store.showAccounts { store.showAccounts = false }; return }
+        accountsTimer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: false) { [weak self] _ in self?.store.showAccounts = true }
     }
     /// Quitting with the full-width bar still up can leave the system's Control Strip missing.
     func applicationWillTerminate(_ n: Notification) { main.appResignedActive() }
@@ -898,6 +917,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let file = menu("File")
         add(file, "New Claude…", #selector(MainController.menuNewClaude), "n", target: main)
+        add(file, "New Claude, Choose Account…", #selector(MainController.menuNewClaudeAs), "N", target: main)
         add(file, "New Shell", #selector(MainController.menuNewShell), "t", target: main)
         add(file, "Close or Detach", #selector(MainController.closePane), "w", target: main)
 

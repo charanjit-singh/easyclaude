@@ -13,7 +13,7 @@ open STDERR, '>', '/dev/null';
 my $folder = $ENV{EASYCLAUDE_FOLDER} || '';
 # Agents often start in one folder and work in another, so look up where this one is now.
 if (my $id = $ENV{EASYCLAUDE_AGENT}) {
-  my $config = $ENV{CLAUDE_CONFIG_DIR} || "$ENV{HOME}/.claude";
+  my $config = $ENV{EASYCLAUDE_CONFIG} || $ENV{CLAUDE_CONFIG_DIR} || "$ENV{HOME}/.claude";
   my $state = eval { open my $h, '<', "$config/jobs/$id/state.json" or die; local $/; decode_json(<$h>) } || {};
   if (open my $h, '<', $state->{linkScanPath} // '') {
     seek $h, -2_000_000, 2 if -s $h > 2_000_000;

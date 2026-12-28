@@ -1,10 +1,10 @@
 #!/bin/zsh
-# Build EasyClaude.app and install it to ~/Applications.
+# Build EasyClaude.app and install it to your Applications folder.
 #   ./build.sh            build for this Mac and install
 #   ./build.sh --release  build a universal, Developer ID signed zip in dist/
 set -euo pipefail
 cd "${0:A:h}"
-VERSION=1.6.0
+VERSION=1.7.0
 APP=dist/EasyClaude.app
 
 rm -rf $APP
@@ -63,8 +63,9 @@ fi
 ID=${SIGN_ID:-Apple Development}
 security find-identity -v -p codesigning | grep -q "$ID" || ID=-
 codesign --force --sign "$ID" $APP/Contents/MacOS/keeper $APP
-mkdir -p ~/Applications
+DEST=/Applications
+[[ -w $DEST ]] || { DEST=~/Applications; mkdir -p $DEST; } # not an administrator
 # Replace rather than overwrite, so a running copy keeps its own files until reopened.
-rm -rf ~/Applications/EasyClaude.app
-ditto $APP ~/Applications/EasyClaude.app
-echo "Installed ~/Applications/EasyClaude.app"
+rm -rf $DEST/EasyClaude.app
+ditto $APP $DEST/EasyClaude.app
+echo "Installed $DEST/EasyClaude.app"

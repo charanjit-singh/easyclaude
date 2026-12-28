@@ -9,6 +9,14 @@ struct Agent: Decodable, Equatable {
     let status: String?
     let pid: Int?
     let startedAt: Double?
+    /// The Claude folder of the account it runs on. Nil for the usual one.
+    var home: URL?
+    /// Whose account it runs on. Nil when there's only one, so there's nothing to tell apart.
+    var account: String?
+
+    private enum CodingKeys: String, CodingKey { case id, name, cwd, state, status, pid, startedAt }
+    /// Points Claude at the right account.
+    var environment: [String: String] { home.map { ["CLAUDE_CONFIG_DIR": $0.path] } ?? [:] }
 
     var key: String { id ?? "" }
     var title: String { (name?.isEmpty == false ? name : nil) ?? key }
@@ -43,6 +51,8 @@ struct LocalSession: Equatable, Codable {
     var title: String
     let cwd: String
     let isClaude: Bool
+    /// Set when it runs on another account than the one in use.
+    var account: String?
 }
 
 /// Single source of truth for the sidebar, the menu and the Touch Bar.
@@ -55,6 +65,8 @@ final class Store: ObservableObject {
     @Published var opened: Set<Pane> = []
     /// True while Command is held, to show each agent's number.
     @Published var showNumbers = false
+    /// True while Option is held, to show each agent's account.
+    @Published var showAccounts = false
 
     private var timer: Timer?
     private var polling = false
@@ -134,7 +146,8 @@ final class Store: ObservableObject {
         let pin = !pins.contains(id)
         if pin { pins.append(id) } else { pins.removeAll { $0 == id } }
         savePins()
-        ClaudePins.queue.async { ClaudePins.set([id], pinned: pin) }
+        let home = agent(id)?.home
+        ClaudePins.queue.async { ClaudePins.set([id], pinned: pin, in: home) }
     }
 
     /// Agent view and the sidebar show the same pins. The order here stays your own.
@@ -149,7 +162,7 @@ final class Store: ObservableObject {
         let mine = pins.filter { !claude.contains($0) }
         pins += claude.filter { !pins.contains($0) }
         savePins()
-        if !mine.isEmpty { ClaudePins.queue.async { ClaudePins.set(mine, pinned: true) } }
+        if !mine.isEmpty { ClaudePins.queue.async { ClaudePins.set(mine, pinned: true, in: nil) } }
     }
 
     // MARK: Names
@@ -191,7 +204,11 @@ final class Store: ObservableObject {
         DispatchQueue.global(qos: .utility).async {
             let result = Self.fetch()
             // On the pins queue, so a pin you just changed is written before it's read back.
-            let shared = ClaudePins.queue.sync { ClaudePins.read() }
+            let homes = [nil] + Set((try? result.get())?.compactMap(\.home) ?? [])
+            let shared = ClaudePins.queue.sync { () -> [String]? in
+                let each = homes.map { ClaudePins.read(in: $0) ?? ($0.map(ClaudePins.exists) == false ? [] : nil) }
+                return each.contains { $0 == nil } ? nil : each.flatMap { $0! }
+            }
             DispatchQueue.main.async {
                 self.polling = false
                 switch result {
@@ -212,10 +229,35 @@ final class Store: ObservableObject {
 
     private static func fetch() -> Result<[Agent], Error> {
         Result {
-            let data = try run(["agents", "--json", "--all"])
-            return try JSONDecoder().decode([Agent].self, from: data)
-                .filter { $0.id != nil }
-                .sorted { ($0.startedAt ?? 0, $0.key) > ($1.startedAt ?? 0, $1.key) }
+            let homes = Accounts.homes()
+            var others = [[Agent]](repeating: [], count: homes.count)
+            let lock = NSLock()
+            DispatchQueue.concurrentPerform(iterations: homes.count) { i in
+                // Trouble with one account shouldn't hide its agents, or anyone else's.
+                let list = (try? list(in: homes[i])) ?? lock.withLock { last[homes[i]] } ?? []
+                lock.withLock { others[i] = list; last[homes[i]] = list }
+            }
+            var all = try list(in: nil)
+            let more = others.flatMap { $0 }
+            if !more.isEmpty {
+                let me = Accounts.email(in: nil).map(Account.short)
+                for i in all.indices { all[i].account = me }
+                all += more
+            }
+            return all.sorted { ($0.startedAt ?? 0, $0.key) > ($1.startedAt ?? 0, $1.key) }
+        }
+    }
+
+    /// The last list from each of the other accounts.
+    private static var last: [URL: [Agent]] = [:]
+
+    private static func list(in home: URL?) throws -> [Agent] {
+        let data = try run(["agents", "--json", "--all"], extra: home.map { ["CLAUDE_CONFIG_DIR": $0.path] } ?? [:])
+        let account = home.flatMap { Accounts.email(in: $0) }.map(Account.short)
+        return try JSONDecoder().decode([Agent].self, from: data).filter { $0.id != nil }.map {
+            var a = $0
+            (a.home, a.account) = (home, account)
+            return a
         }
     }
 
@@ -247,21 +289,24 @@ final class Store: ObservableObject {
     }
 }
 
-/// The pins in Claude's own agent view.
+/// The pins in Claude's own agent view. Every account has its own.
 enum ClaudePins {
     static let queue = DispatchQueue(label: "pins")
     /// Nil when trying the app with made-up agents, so they never end up in your real pins.
-    private static let file: URL? = {
+    private static let main: URL? = {
         let env = ProcessInfo.processInfo.environment
-        return env["EASYCLAUDE_CLI"] != nil && env["CLAUDE_CONFIG_DIR"] == nil ? nil : AgentNote.configFolder.appendingPathComponent("jobs/pins.json")
+        return env["EASYCLAUDE_CLI"] != nil && env["CLAUDE_CONFIG_DIR"] == nil ? nil : AgentNote.configFolder
     }()
+    private static func file(_ home: URL?) -> URL? { (home ?? main)?.appendingPathComponent("jobs/pins.json") }
 
-    static func read() -> [String]? {
-        file.flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode([String].self, from: $0) }
+    static func exists(in home: URL) -> Bool { file(home).map { FileManager.default.fileExists(atPath: $0.path) } ?? false }
+
+    static func read(in home: URL?) -> [String]? {
+        file(home).flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode([String].self, from: $0) }
     }
 
-    static func set(_ ids: [String], pinned: Bool) {
-        guard let file else { return }
+    static func set(_ ids: [String], pinned: Bool, in home: URL?) {
+        guard let file = file(home) else { return }
         // Claude guards this file with a lock folder. Hold the same one, so neither side loses a change.
         let lock = file.path + ".lock"
         // Left behind by something that crashed. Claude also gives up on it after 10 seconds.
@@ -274,7 +319,7 @@ enum ClaudePins {
         guard held else { return }
         defer { rmdir(lock) }
         // An unreadable file is left alone.
-        guard var list = read() ?? (FileManager.default.fileExists(atPath: file.path) ? nil : []) else { return }
+        guard var list = read(in: home) ?? (FileManager.default.fileExists(atPath: file.path) ? nil : []) else { return }
         list.removeAll(where: ids.contains)
         if pinned { list += ids }
         let coder = JSONEncoder()
