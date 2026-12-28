@@ -279,8 +279,21 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     }
 
     // MARK: Panes
+    //
+    // How moving around works, so it never surprises anyone:
+    // 1. Only the user changes what's on screen. Something ending in the background never does.
+    // 2. When what's on screen closes or ends, go back to where the user was. Agent view is for when nothing else is open.
+    // 3. When it's replaced, like an agent that moved to another account, the new one takes its place directly (see `hold`).
+    // 4. Going back by itself never takes the keyboard from a card, a search or a name being typed.
 
-    func open(_ pane: Pane) {
+    /// Where the user has been, latest last. Without the current pane.
+    private var visited: [Pane] = []
+    /// Panes about to be replaced. They stay on screen even if their program ends, which is then true here.
+    private var held: [Pane: Bool] = [:]
+
+    func open(_ pane: Pane) { open(pane, byItself: false) }
+
+    private func open(_ pane: Pane, byItself: Bool) {
         // Claude can move between the list and an agent inside one pane, so check what is on screen.
         if let term = terminals[pane] {
             let footer = Self.footer(of: term)
@@ -305,8 +318,31 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
                 return
             }
         }
-        show(pane)
+        show(pane, byItself: byItself)
     }
+
+    private func goBackToLast() {
+        // As it was left. Only what's still open, because opening a sleeping agent would wake it.
+        if let last = visited.last(where: { terminals[$0] != nil }) { show(last, byItself: true) } else { open(.home, byItself: true) }
+    }
+
+    /// Where the app was when it last quit.
+    func openLast() {
+        let saved = UserDefaults.standard.string(forKey: "lastPane") ?? ""
+        if let id = UUID(uuidString: saved), terminals[.local(id)] != nil { return open(.local(id)) }
+        guard saved.hasPrefix("agent:") else { return open(.home) }
+        // An agent's account and folder come with the first list.
+        let id = String(saved.dropFirst(6)), start = Date()
+        Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] timer in
+            guard let self, self.shown == false else { return timer.invalidate() }
+            let late = Date().timeIntervalSince(start) > 5
+            guard !self.store.agents.isEmpty || self.store.error != nil || late else { return }
+            timer.invalidate()
+            // One that was stopped stays stopped.
+            self.open(self.store.agent(id)?.pid != nil ? .agent(id) : .home)
+        }
+    }
+    private var shown = false
 
     /// The last few non-empty rows on screen, where Claude draws its prompt and key hints.
     private static func footer(of view: LocalProcessTerminalView) -> String {
@@ -316,8 +352,9 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
             .suffix(5).joined(separator: "\n")
     }
 
-    private func show(_ pane: Pane) {
-        dismissOverlay()
+    private func show(_ pane: Pane, byItself: Bool = false) {
+        let typing = byItself && (overlay != nil || palette != nil || store.editing != nil)
+        if !typing { dismissOverlay() }
         guard let term = terminals[pane] else { return }
         if term.superview !== content {
             content.subviews.filter { $0 is LocalProcessTerminalView }.forEach { $0.removeFromSuperview() }
@@ -325,9 +362,17 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
             content.addSubview(term, positioned: .below, relativeTo: scanlines)
         }
         defer { checkFit() }
-        window?.makeFirstResponder(term)
+        if !typing { window?.makeFirstResponder(term) }
         let moved = store.selection != pane
+        visited.removeAll { $0 == pane || $0 == store.selection }
+        if moved, terminals[store.selection] != nil { visited.append(store.selection) }
         store.selection = pane
+        shown = true
+        switch pane {
+        case .home: UserDefaults.standard.removeObject(forKey: "lastPane")
+        case .agent(let id): UserDefaults.standard.set("agent:" + id, forKey: "lastPane")
+        case .local(let id): UserDefaults.standard.set(id.uuidString, forKey: "lastPane")
+        }
         if moved { extensions.sessionChanged() }
         updateTitle()
     }
@@ -422,17 +467,26 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
                           execName: nil, currentDirectory: dir)
     }
 
-    func close(_ pane: Pane) {
+    func close(_ pane: Pane) { close(pane, next: nil) }
+
+    private func close(_ pane: Pane, next: Pane?) {
         guard let term = terminals[pane] else { return }
         term.processDelegate = nil
         if case .local(let id) = pane, Keeper.helper != nil {
             // Stopping only what's on screen here would leave the terminal running.
             DispatchQueue.global().async { Keeper.run("kill", id) }
-        } else {
+        } else if held[pane] != true {
             term.terminate()
         }
-        forget(pane)
+        forget(pane, next: next)
     }
+
+    /// Keeps a pane on screen until `replace` or `release`, even if its program ends.
+    func hold(_ pane: Pane) { if terminals[pane] != nil { held[pane] = false } }
+    func hasEnded(_ pane: Pane) -> Bool { terminals[pane] == nil || held[pane] == true }
+    /// Closes it. If it's on screen, `new` takes its place.
+    func replace(_ pane: Pane, with new: Pane) { close(pane, next: new) }
+    func release(_ pane: Pane) { if held.removeValue(forKey: pane) == true { forget(pane) } }
 
     /// Ends a terminal, asking first. Agents are only detached, so they close without a question.
     func requestClose(_ pane: Pane) {
@@ -455,15 +509,19 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         }()
     }
 
-    private func forget(_ pane: Pane) {
+    private func forget(_ pane: Pane, next: Pane? = nil) {
         terminals.removeValue(forKey: pane)?.removeFromSuperview()
+        visited.removeAll { $0 == pane }
+        held[pane] = nil
         store.opened.remove(pane)
         if case .local(let id) = pane {
             store.locals.removeAll { $0.id == id }
             extensions.refreshAll()
         }
         // Leaving agent view itself just restarts it, so there is always something on screen.
-        if store.selection == pane { open(.home) }
+        if store.selection == pane {
+            if let next = next ?? (pane == .home ? .home : nil) { open(next, byItself: true) } else { goBackToLast() }
+        }
         store.refresh()
     }
 
@@ -790,9 +848,7 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         }
         Store.skipPermissions.toggle()
         // Agent view carries the mode, so restart it. Agents themselves are untouched.
-        let current = store.selection
         close(.home)
-        if current != .home { open(current) }
     }
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(toggleBuddy) { item.state = Store.buddy ? .on : .off }
@@ -815,7 +871,8 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
     func processTerminated(source: TerminalView, exitCode: Int32?) {
         DispatchQueue.main.async {
-            if let pane = self.terminals.first(where: { $0.value === source })?.key { self.forget(pane) }
+            guard let pane = self.terminals.first(where: { $0.value === source })?.key else { return }
+            if self.held[pane] != nil { self.held[pane] = true } else { self.forget(pane) }
         }
     }
 }
@@ -832,8 +889,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         buildMenu()
         main.showWindow(nil)
         main.restoreTerminals()
-        main.open(.home)
         store.start()
+        main.openLast()
         extensions.start()
         store.$agents.receive(on: RunLoop.main).sink { [weak self] _ in
             let n = self?.store.needsYouCount ?? 0

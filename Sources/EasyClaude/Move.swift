@@ -167,7 +167,8 @@ extension MainController {
         // It may have started something while the question was open.
         guard let agent = store.agent(id), agent.group != .working else { return NSSound.beep() }
         store.moving.insert(id)
-        let pinned = store.pins.contains(id), wasOpen = store.selection == .agent(id)
+        let pinned = store.pins.contains(id)
+        hold(.agent(id))
         DispatchQueue.global(qos: .userInitiated).async {
             var plan: AgentMove.Plan?
             let result = Result { () -> String in
@@ -178,16 +179,16 @@ extension MainController {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 if case .failure(AgentMove.Problem.notTrusted) = result, let plan {
-                    self.askForTrust(agent, account, plan) { self.finishMove(agent, $0, plan.home, pinned: pinned, wasOpen: true) }
+                    self.askForTrust(agent, account, plan) { self.finishMove(agent, $0, plan.home, pinned: pinned, approvedIn: $1) }
                 } else {
-                    self.finishMove(agent, result, plan?.home, pinned: pinned, wasOpen: wasOpen)
+                    self.finishMove(agent, result, plan?.home, pinned: pinned)
                 }
             }
         }
     }
 
     /// Once it runs on its new account, takes the original away.
-    private func finishMove(_ agent: Agent, _ result: Result<String, Error>, _ home: URL?, pinned: Bool, wasOpen: Bool) {
+    private func finishMove(_ agent: Agent, _ result: Result<String, Error>, _ home: URL?, pinned: Bool, approvedIn terminal: Pane? = nil) {
         let id = agent.key
         DispatchQueue.global(qos: .userInitiated).async {
             var left: Error?
@@ -205,13 +206,15 @@ extension MainController {
                 self.store.moving.remove(id)
                 switch result {
                 case .success(let new):
-                    // Stopping the original has already closed it here, which leads to agent view.
-                    let reopen = wasOpen && [.agent(id), .home].contains(self.store.selection)
-                    if left == nil || new == id { self.close(.agent(id)) }
-                    self.store.moved(id, to: new, in: home, keepOld: left != nil) { if reopen { self.open(.agent(new)) } }
+                    self.store.moved(id, to: new, in: home, keepOld: left != nil) {
+                        self.replace(.agent(id), with: .agent(new))
+                        if let terminal { self.replace(terminal, with: .agent(new)) }
+                    }
                     if let left { self.explain("“\(agent.title)” was moved, but the original is still in the list", left.localizedDescription) }
-                case .failure(is CancellationError): break
                 case .failure(let e):
+                    self.release(.agent(id))
+                    if let terminal { self.release(terminal) }
+                    if e is CancellationError { return }
                     self.explain("“\(agent.title)” wasn't moved", e.localizedDescription + "\n\nNothing has changed.")
                 }
             }
@@ -228,8 +231,8 @@ extension MainController {
 
     /// Claude only asks this on screen, and for the home folder it asks every time. So open the conversation there,
     /// let the user answer, and then send it to the background.
-    private func askForTrust(_ agent: Agent, _ account: Account?, _ plan: AgentMove.Plan, then: @escaping (Result<String, Error>) -> Void) {
-        guard let window else { return then(.failure(CancellationError())) }
+    private func askForTrust(_ agent: Agent, _ account: Account?, _ plan: AgentMove.Plan, then: @escaping (Result<String, Error>, Pane?) -> Void) {
+        guard let window else { return then(.failure(CancellationError()), nil) }
         let alert = NSAlert(), name = account?.name ?? "your main account"
         let folder = plan.cwd == NSHomeDirectory() ? "your home folder" : agent.folder
         alert.messageText = "Approve \(folder) on \(name)"
@@ -237,8 +240,9 @@ extension MainController {
         alert.addButton(withTitle: "Continue")
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: window) { [weak self] r in
-            guard let self, r == .alertFirstButtonReturn else { return then(.failure(CancellationError())) }
+            guard let self, r == .alertFirstButtonReturn else { return then(.failure(CancellationError()), nil) }
             let pane = self.addSession(agent.title, plan.command, in: plan.cwd, account: account)
+            self.hold(pane)
             var sent = false, ready = 0, waited = 0, done = false
             func background(_ term: LocalProcessTerminalView) {
                 term.send(txt: "/bg")
@@ -246,7 +250,7 @@ extension MainController {
             }
             Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] timer in
                 guard let self else { return timer.invalidate() }
-                if !sent, let term = self.terminals[pane] {
+                if !sent, !self.hasEnded(pane), let term = self.terminals[pane] {
                     // Still being answered, or still loading. An empty prompt twice in a row means it's ready.
                     if case .ready = Prompt.read(term) { ready += 1 } else { ready = 0 }
                     guard ready >= 2 else { return }
@@ -257,10 +261,10 @@ extension MainController {
                 // Either it's on its way to the background, or the terminal was closed.
                 waited += 1
                 // Claude can be slow to take it. Never type over something the user has started.
-                if [14, 26].contains(waited), let term = self.terminals[pane], case .ready = Prompt.read(term) { background(term) }
+                if [14, 26].contains(waited), !self.hasEnded(pane), let term = self.terminals[pane], case .ready = Prompt.read(term) { background(term) }
                 if waited > (sent ? 40 : 6) {
                     timer.invalidate()
-                    if !done { done = true; then(.failure(AgentMove.Problem.notTrusted)) }
+                    if !done { done = true; then(.failure(AgentMove.Problem.notTrusted), pane) }
                 }
                 guard waited % 2 == 0 else { return }
                 DispatchQueue.global().async {
@@ -269,8 +273,7 @@ extension MainController {
                         guard let new, !done else { return }
                         done = true
                         timer.invalidate()
-                        if self.terminals[pane] != nil { self.close(pane) }
-                        then(.success(new.key))
+                        then(.success(new.key), pane)
                     }
                 }
             }
