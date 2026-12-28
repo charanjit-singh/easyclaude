@@ -27,20 +27,10 @@ struct Sidebar: View {
         VStack(spacing: 0) {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Button { actions?.showPalette() } label: {
-                        HStack(spacing: 7) {
-                            Image(systemName: "magnifyingglass").font(.system(size: 11)).frame(width: 16)
-                            Text("Search").font(theme.font(13))
-                            Spacer()
-                            Text("⌘K").font(theme.font(11)).opacity(0.7)
-                        }
-                        .foregroundColor(theme.ink.opacity(theme.faint(0.5)))
-                        .padding(.leading, 9).padding(.trailing, 10)
-                        .frame(height: 30)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
+                    CommandRow(title: "Search", icon: "magnifyingglass", keys: "⌘K", help: "Search agents and commands") { actions?.showPalette() }
                     row(.home, "Agent view", icon: "square.grid.2x2")
+                    CommandRow(title: "New Claude", icon: "plus", keys: "⌘N", help: "New Claude in a folder") { actions?.newClaude(in: nil) }
+                    CommandRow(title: "New shell", icon: "terminal", keys: "⌘T", help: "New shell") { actions?.newShell(in: nil) }
                     section("Pinned", store.pinned)
                     ForEach(Agent.Group.allCases, id: \.self) { g in section(g.label, store.unpinned(g)) }
                     if !store.locals.isEmpty {
@@ -76,30 +66,11 @@ struct Sidebar: View {
             if let e = store.error {
                 Text(e).font(theme.font(11)).foregroundColor(.orange).padding(.horizontal, 18).padding(.bottom, 8)
             }
-            ExtensionStrip(host: extensions)
-            HStack(spacing: 8) {
-                footerButton("Claude", "plus", "New Claude in a folder (⌘N)") { actions?.newClaude(in: nil) }
-                footerButton("Shell", "terminal", "New shell (⌘T)") { actions?.newShell(in: nil) }
-            }
-            .padding(12)
+            ExtensionStrip(host: extensions).padding(.bottom, 10)
         }
         .background { if let fill = theme.sidebar { Rectangle().fill(fill.ui) } }
         .foregroundColor(theme.look == .glass ? nil : theme.ink)
         .environment(\.colorScheme, theme.scheme)
-    }
-
-    private func footerButton(_ title: String, _ icon: String, _ help: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: icon)
-                .font(theme.font(12, .medium))
-                .foregroundColor(theme.look == .glass ? nil : theme.buttonInk)
-                .frame(maxWidth: .infinity)
-                .frame(height: 28)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .themedButton(14)
-        .help(help)
     }
 
     private func number(_ a: Agent) -> String? {
@@ -241,6 +212,33 @@ private struct GroupHeader: View {
         .onHover { hover = $0 }
         .accessibilityLabel("\(title), \(count)")
         .accessibilityHint(collapsed ? "Expands the group" : "Collapses the group")
+    }
+}
+
+/// Something to do rather than somewhere to go, so it's never selected.
+private struct CommandRow: View {
+    let title: String, icon: String, keys: String, help: String
+    let action: () -> Void
+    @State private var hover = false
+    @ObservedObject private var themes = Themes.shared
+
+    var body: some View {
+        let theme = themes.current
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Image(systemName: icon).font(.system(size: 11)).foregroundColor(theme.ink.opacity(theme.faint(0.7))).frame(width: 16, height: 16)
+                Text(title).font(theme.font(13)).foregroundColor(theme.ink.opacity(hover ? 1 : 0.8)).lineLimit(1)
+                Spacer(minLength: 6)
+                Text(keys).font(theme.font(11)).foregroundColor(theme.ink.opacity(theme.faint(0.3)))
+            }
+            .padding(.leading, 9).padding(.trailing, 10)
+            .frame(height: 30)
+            .background { if hover { RoundedRectangle(cornerRadius: theme.radius(10), style: .continuous).fill(theme.ink.opacity(0.07)) } }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .help("\(help) (\(keys))")
     }
 }
 

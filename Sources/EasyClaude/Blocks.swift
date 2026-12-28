@@ -242,16 +242,22 @@ struct ExtensionStrip: View {
     var body: some View {
         // Icons lose their text before anything is cut off.
         ViewThatFits(in: .horizontal) {
-            row(text: true)
-            row(text: false)
+            row(text: true, spread: host.visible.count > 2)
+            row(text: false, spread: host.visible.count > 2)
             ScrollView(.horizontal, showsIndicators: false) { row(text: false) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 12)
     }
 
-    private func row(text: Bool) -> some View {
-        HStack(spacing: 2) { ForEach(host.visible) { Chip(host: host, ext: $0, text: text) } }
+    /// Three or more fill the width. One or two would look lost that way.
+    private func row(text: Bool, spread: Bool = false) -> some View {
+        HStack(spacing: 0) {
+            ForEach(host.visible) { e in
+                if e.id != host.visible.first?.id { if spread { Spacer(minLength: 2) } else { Color.clear.frame(width: 2, height: 1) } }
+                Chip(host: host, ext: e, text: text)
+            }
+        }
     }
 }
 
