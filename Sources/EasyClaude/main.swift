@@ -82,7 +82,7 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     private var bag = Set<AnyCancellable>()
     private var sidebarPane: NSSplitViewItem?
     private var panelPane: NSSplitViewItem?
-    private var terminals: [Pane: LocalProcessTerminalView] = [:]
+    private(set) var terminals: [Pane: LocalProcessTerminalView] = [:]
     private var fontSize = UserDefaults.standard.object(forKey: "fontSize") as? Double ?? 13
     private lazy var bar = TouchBarController(
         store: store, extensions: extensions, open: { [weak self] in self?.open($0) }, send: { [weak self] in self?.send($0) })
@@ -852,6 +852,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidBecomeActive(_ n: Notification) {
         store.refresh()
+        store.refreshAccounts()
         main.appBecameActive()
         extensions.checkPanel()
     }

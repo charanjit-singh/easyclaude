@@ -37,6 +37,7 @@ enum Accounts {
 
     /// The accounts cswap knows, from the last time we asked.
     private(set) static var all: [Account] = []
+    private(set) static var loaded = Date.distantPast
 
     /// Folders of other accounts that have had background agents.
     static func homes() -> [URL] {
@@ -47,7 +48,7 @@ enum Accounts {
         }.sorted { $0.path < $1.path }
     }
 
-    private static func home(of a: Account) -> URL? {
+    static func home(of a: Account) -> URL? {
         let files = folder.flatMap { try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) }
         return files?.first { $0.lastPathComponent.hasPrefix("\(a.number)-") }
     }
@@ -66,7 +67,7 @@ enum Accounts {
         func finish() { if waiting { waiting = false; done(all) } }
         DispatchQueue.global(qos: .userInitiated).async {
             let list = fetch()
-            DispatchQueue.main.async { all = list ?? all; finish() }
+            DispatchQueue.main.async { all = list ?? all; loaded = Date(); finish() }
         }
         // On a slow connection, go with what it said last time.
         DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: finish)

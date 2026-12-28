@@ -7,6 +7,7 @@ protocol SidebarActions: AnyObject {
     func newShell(in cwd: String?)
     func newClaude(in cwd: String?)
     func stopAgent(_ agent: Agent)
+    func moveAgent(_ id: String, to account: Account?)
     func showPalette()
     func showReply(_ id: String)
     func startRename(_ id: String)
@@ -136,7 +137,7 @@ struct Sidebar: View {
                 if store.editing == a.key {
                     NameField(name: a.title) { actions?.rename(a.key, to: $0) }
                 } else {
-                row(pane, a.title, detail: number(a) ?? (a.cwd == NSHomeDirectory() ? "~" : a.folder), account: a.account, isOther: a.home != nil, group: a.group, asleep: a.isAsleep,
+                row(pane, a.title, detail: store.moving.contains(a.key) ? "moving…" : number(a) ?? (a.cwd == NSHomeDirectory() ? "~" : a.folder), account: a.account, isOther: a.home != nil, group: a.group, asleep: a.isAsleep,
                     buttonIcon: isPinned ? "pin.slash" : "pin", buttonHelp: isPinned ? "Unpin" : "Pin",
                     onReply: a.group == .needsYou ? { actions?.showReply(a.key) } : nil,
                     onRename: { actions?.startRename(a.key) },
@@ -158,6 +159,19 @@ struct Sidebar: View {
                     Divider()
                     if store.opened.contains(pane) {
                         Button("Detach (keeps running)") { actions?.close(pane) }
+                    }
+                    let others = MainController.destinations(a, store.accounts)
+                    if !others.isEmpty || a.home != nil {
+                        Menu("Move to Another Account") {
+                            if a.home != nil {
+                                let main = store.accounts.first { $0.active == true }
+                                Button("Back to Main Account" + (main.map { " (\($0.name))" } ?? "") + "…") { actions?.moveAgent(a.key, to: nil) }
+                                if !others.isEmpty { Divider() }
+                            }
+                            ForEach(others, id: \.key) { to in
+                                Button(to.name + (to.used.map { " (\(Int($0))% used)" } ?? "") + "…") { actions?.moveAgent(a.key, to: to) }
+                            }
+                        }
                     }
                     if a.pid != nil { Button("Stop Agent…") { actions?.stopAgent(a) } }
                 }

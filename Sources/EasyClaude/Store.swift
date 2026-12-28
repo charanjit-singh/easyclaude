@@ -67,6 +67,32 @@ final class Store: ObservableObject {
     @Published var showNumbers = false
     /// True while Option is held, to show each agent's account.
     @Published var showAccounts = false
+    /// Saved accounts, for the menus.
+    @Published private(set) var accounts: [Account] = []
+    /// Agents on their way to another account.
+    @Published var moving: Set<String> = []
+
+    func refreshAccounts() {
+        guard Date().timeIntervalSince(Accounts.loaded) > 60 else { return }
+        Accounts.load { [weak self] in if self?.accounts != $0 { self?.accounts = $0 } }
+    }
+
+    /// Waits for the moved agent to show up, in the same place among the pins.
+    func moved(_ old: String, to new: String, in home: URL?, keepOld: Bool, then: @escaping () -> Void) {
+        if old != new, let i = pins.firstIndex(of: old) {
+            if keepOld { pins.insert(new, at: i) } else { pins[i] = new }
+            savePins()
+        }
+        if !keepOld { agents.removeAll { $0.key == old } }
+        var tries = 0
+        func check() {
+            tries += 1
+            if agent(new).map({ $0.home?.path == home?.path }) == true || tries > 20 { return then() }
+            refresh()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: check)
+        }
+        check()
+    }
 
     private var timer: Timer?
     private var polling = false
@@ -244,14 +270,17 @@ final class Store: ObservableObject {
                 for i in all.indices { all[i].account = me }
                 all += more
             }
-            return all.sorted { ($0.startedAt ?? 0, $0.key) > ($1.startedAt ?? 0, $1.key) }
+            all.sort { ($0.startedAt ?? 0, $0.key) > ($1.startedAt ?? 0, $1.key) }
+            // While an agent moves to another account it's briefly on both. Show the one that's running.
+            let ids = Dictionary(grouping: all, by: \.key).filter { $1.count > 1 }.compactMapValues { $0.first { $0.pid != nil } ?? $0.first }
+            return ids.isEmpty ? all : all.filter { a in ids[a.key].map { $0.home == a.home } ?? true }
         }
     }
 
     /// The last list from each of the other accounts.
     private static var last: [URL: [Agent]] = [:]
 
-    private static func list(in home: URL?) throws -> [Agent] {
+    static func list(in home: URL?) throws -> [Agent] {
         let data = try run(["agents", "--json", "--all"], extra: home.map { ["CLAUDE_CONFIG_DIR": $0.path] } ?? [:])
         let account = home.flatMap { Accounts.email(in: $0) }.map(Account.short)
         return try JSONDecoder().decode([Agent].self, from: data).filter { $0.id != nil }.map {

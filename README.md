@@ -138,7 +138,7 @@ cheers when an agent finishes. Touch the bar to get your buttons back, or turn i
 | **Pinning** | Keep the agents you care about on top, in the sidebar and on the Touch Bar |
 | **The real Claude Code** | Your own `claude` in a real terminal, with your settings, plugins and login |
 | **Agents that outlive the window** | Close a pane or quit the app and background agents keep running |
-| **An account per session** | With several accounts in cswap, <kbd>⌘</kbd> <kbd>N</kbd> asks which one to use, or picks the one with most left. All agents stay in one list. Needs cswap 1.8 or later, connected in the Accounts panel |
+| **An account per session** | With several accounts in cswap, <kbd>⌘</kbd> <kbd>N</kbd> asks which one to use, or picks the one with most left. All agents stay in one list, and right-clicking one moves it to another account and back. Needs cswap 1.8 or later, connected in the Accounts panel |
 | **Terminals that stay** | Open a shell or a new Claude in any folder, name it, and keep it running after you quit |
 | **Usage at a glance** | Your 5-hour and weekly limits, in the sidebar and on the Touch Bar |
 | **Rename** | Click the pencil beside an agent or a terminal. For agents, it renames the real Claude session |
