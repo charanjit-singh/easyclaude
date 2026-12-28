@@ -94,6 +94,7 @@ mkdir -p ~/.cache/easyclaude && printf '%s' "$input" > ~/.cache/easyclaude/statu
 **`cswap`** switches and adds Claude accounts. It appears once [cswap](https://pypi.org/project/claude-swap/) is installed, and does
 nothing until you click **Connect cswap**. macOS may then ask for your password, because cswap reads the logins Claude saved in
 your keychain. Choose **Always Allow** so it only asks once.
+Switching by itself near a limit needs cswap 1.8 or later.
 
 **`changes`** lists the uncommitted files where the session is working. Click one to see what changed, or ask Claude to commit.
 

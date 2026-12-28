@@ -12,6 +12,13 @@ const ACTIONS = {
   "auto-off": "cswap menubar --no-auto-switch",
 }
 
+// Before 1.8, every "cswap menubar" command made macOS ask for an administrator password. An unreadable version counts as old.
+const UPDATE = "Update cswap to 1.8 or later to switch by itself: uv tool upgrade claude-swap"
+function canAutoSwitch() {
+  const v = quiet("cswap --version").match(/^(?:\S+ )?v?(\d+)\.(\d+)(?:\.\d+)*$/)
+  return !!v && (+v[1] > 1 || (+v[1] === 1 && +v[2] >= 8))
+}
+
 // cswap reads your logins from the keychain, and macOS may ask for your password the first time. So nothing runs until
 // you connect it in the Accounts panel, and it's disconnected if the keychain makes it wait, instead of asking every minute.
 const FLAG = "~/.cache/easyclaude/cswap-connected"
@@ -42,6 +49,7 @@ function run(argv) {
   if (argv[0] === "action") {
     const cmd = /^[1-9]\d*$/.test(argv[1]) ? `cswap switch ${argv[1]}` : ACTIONS[argv[1] === "auto" ? `auto-${argv[2]}` : argv[1]]
     if (!cmd) throw new Error("unknown action")
+    if (cmd.includes("menubar") && !canAutoSwitch()) throw new Error(UPDATE)
     sh(cmd)
     return ""
   }
@@ -71,7 +79,7 @@ function run(argv) {
   const items = [{ type: "list", options: accounts }]
   if (all.length > 1) {
     items.push({ type: "buttons", options: [{ title: "Use the One With Most Left", action: "best", confirm: "Claude Code on this Mac will use that account from now on." }] })
-    items.push({
+    items.push(!canAutoSwitch() ? { type: "markdown", text: UPDATE } : {
       type: "toggle", label: "Switch by itself near a limit", action: "auto",
       active: /auto-switch: on/.test(quiet("cswap menubar --service-status")),
     })
