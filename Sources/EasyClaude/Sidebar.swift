@@ -50,12 +50,12 @@ struct Sidebar: View {
                                 NameField(name: s.title) { actions?.rename(terminal: s.id, to: $0) }
                             } else {
                                 row(pane, s.title, icon: s.isClaude ? "sparkle" : "terminal",
-                                    buttonIcon: "xmark", buttonHelp: "Kill terminal (⌘W)",
+                                    buttonIcon: "xmark", buttonHelp: "End terminal (⌘W)",
                                     onRename: { actions?.startRename(s.id.uuidString) },
                                     onButton: { actions?.requestClose(pane) })
                                 .contextMenu {
                                     Button("Rename…") { actions?.startRename(s.id.uuidString) }
-                                    Button("Kill Terminal") { actions?.requestClose(pane) }
+                                    Button("End Terminal…") { actions?.requestClose(pane) }
                                 }
                             }
                         }

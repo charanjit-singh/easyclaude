@@ -432,14 +432,14 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         forget(pane)
     }
 
-    /// Kills a terminal, asking first only when a program is still running in it.
+    /// Ends a terminal, asking first. Agents are only detached, so they close without a question.
     func requestClose(_ pane: Pane) {
-        guard case .local(let id) = pane, let term = terminals[pane], let window,
-              Self.hasChildren(Keeper.pid(id) ?? term.process.shellPid) else { return close(pane) }
+        guard case .local(let id) = pane, let term = terminals[pane], let window else { return close(pane) }
+        let busy = Self.hasChildren(Keeper.pid(id) ?? term.process.shellPid)
         let alert = NSAlert()
-        alert.messageText = "Kill this terminal?"
-        alert.informativeText = "Something is still running in it and will be ended."
-        alert.addButton(withTitle: "Kill")
+        alert.messageText = "End “\(store.locals.first { $0.id == id }?.title ?? "this terminal")”?"
+        alert.informativeText = busy ? "Something is still running in it and will be stopped." : "Nothing is running in it, but what it shows will be gone."
+        alert.addButton(withTitle: "End")
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: window) { [weak self] r in
             if r == .alertFirstButtonReturn { self?.close(pane) }

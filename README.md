@@ -163,7 +163,7 @@ No Touch Bar? The sidebar, shortcuts and Dock badge work on any Mac.
 | <kbd>⌘</kbd> <kbd>D</kbd> | Pin or unpin |
 | <kbd>⌘</kbd> <kbd>N</kbd> | New Claude in a folder |
 | <kbd>⌘</kbd> <kbd>T</kbd> | New shell |
-| <kbd>⌘</kbd> <kbd>W</kbd> | Detach from an agent, or kill a terminal |
+| <kbd>⌘</kbd> <kbd>W</kbd> | Detach from an agent, or end a terminal |
 | <kbd>⌘</kbd> <kbd>B</kbd> | Show or hide the sidebar |
 | <kbd>⌘</kbd> <kbd>I</kbd> | Show or hide the panel |
 | <kbd>⇧</kbd> <kbd>return</kbd> | New line in Claude's prompt |
