@@ -58,7 +58,8 @@ struct LocalSession: Equatable, Codable {
 /// Single source of truth for the sidebar, the menu and the Touch Bar.
 final class Store: ObservableObject {
     @Published private(set) var agents: [Agent] = []
-    @Published private(set) var pins: [String] = UserDefaults.standard.stringArray(forKey: "pins") ?? []
+    @Published private(set) var pins = (UserDefaults.standard.stringArray(forKey: "pins") ?? [])
+        .reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
     @Published private(set) var error: String?
     @Published var locals: [LocalSession] = [] { didSet { if locals != oldValue { Keeper.save(locals) } } }
     @Published var selection: Pane = .home
@@ -79,8 +80,12 @@ final class Store: ObservableObject {
 
     /// Waits for the moved agent to show up, in the same place among the pins.
     func moved(_ old: String, to new: String, in home: URL?, keepOld: Bool, then: @escaping () -> Void) {
-        if old != new, let i = pins.firstIndex(of: old) {
-            if keepOld { pins.insert(new, at: i) } else { pins[i] = new }
+        if old != new, pins.contains(old) {
+            // Claude's own pins may have brought the new one in already.
+            var list = pins.filter { $0 != new }
+            let i = list.firstIndex(of: old)!
+            if keepOld { list.insert(new, at: i) } else { list[i] = new }
+            pins = list
             savePins()
         }
         if !keepOld { agents.removeAll { $0.key == old } }
