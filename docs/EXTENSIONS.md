@@ -73,6 +73,7 @@ for a submenu. `{"title": "-"}` is a dividing line. Options also show up in <kbd
 
 Set `"session": true` and your script runs again whenever you switch sessions. `$EASYCLAUDE_AGENT` is the session's id and
 `$EASYCLAUDE_FOLDER` the folder it started in. Both are empty in agent view.
+`$EASYCLAUDE_CONFIG` is the Claude folder of the account the open agent uses.
 
 ## Slow scripts
 

@@ -138,7 +138,7 @@ cheers when an agent finishes. Touch the bar to get your buttons back, or turn i
 | **Pinning** | Keep the agents you care about on top, in the sidebar and on the Touch Bar |
 | **The real Claude Code** | Your own `claude` in a real terminal, with your settings, plugins and login |
 | **Agents that outlive the window** | Close a pane or quit the app and background agents keep running |
-| **An account per session** | With several accounts in cswap, <kbd>⌘</kbd> <kbd>N</kbd> asks which one to use, or picks the one with most left. All agents stay in one list |
+| **An account per session** | With several accounts in cswap, <kbd>⌘</kbd> <kbd>N</kbd> asks which one to use, or picks the one with most left. All agents stay in one list. Needs cswap 1.8 or later, connected in the Accounts panel |
 | **Terminals that stay** | Open a shell or a new Claude in any folder, name it, and keep it running after you quit |
 | **Usage at a glance** | Your 5-hour and weekly limits, in the sidebar and on the Touch Bar |
 | **Rename** | Click the pencil beside an agent or a terminal. For agents, it renames the real Claude session |
@@ -154,7 +154,7 @@ No Touch Bar? The sidebar, shortcuts and Dock badge work on any Mac.
 
 | Keys | Action |
 |---|---|
-| Hold <kbd>⌥</kbd> | Quick wheel, in a Claude session |
+| Hold <kbd>⌥</kbd> | Quick wheel, in a Claude session. With several accounts, also shows which one each agent uses |
 | <kbd>⌘</kbd> <kbd>K</kbd> | Search agents and commands |
 | <kbd>⌘</kbd> <kbd>J</kbd> | Next agent that needs you |
 | <kbd>⌘</kbd> <kbd>R</kbd> | Reply to everyone who's waiting, one at a time |
@@ -165,7 +165,6 @@ No Touch Bar? The sidebar, shortcuts and Dock badge work on any Mac.
 | <kbd>⌘</kbd> <kbd>N</kbd> | New Claude in a folder |
 | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>N</kbd> | New Claude, choosing the account again |
 | <kbd>⌘</kbd> <kbd>T</kbd> | New shell |
-| Hold <kbd>⌥</kbd> | See which account each agent uses |
 | <kbd>⌘</kbd> <kbd>W</kbd> | Detach from an agent, or end a terminal (it asks first) |
 | <kbd>⌘</kbd> <kbd>B</kbd> | Show or hide the sidebar |
 | <kbd>⌘</kbd> <kbd>I</kbd> | Show or hide the panel |
@@ -179,7 +178,7 @@ where you trust the project, because Claude will then run commands and edit file
 
 ## How it works
 
-About 4500 lines of Swift and a small C helper, with [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) as the terminal.
+About 4900 lines of Swift and a small C helper, with [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) as the terminal.
 
 - The sidebar reads `claude agents --json` every few seconds.
 - Terminals run in a small helper, so they can carry on after you quit. They end when you restart the Mac.
