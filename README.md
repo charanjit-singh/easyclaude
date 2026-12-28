@@ -162,6 +162,7 @@ No Touch Bar? The sidebar, shortcuts and Dock badge work on any Mac.
 | <kbd>⌘</kbd> <kbd>[</kbd> and <kbd>⌘</kbd> <kbd>]</kbd> | Previous and next in the sidebar |
 | <kbd>⌘</kbd> <kbd>0</kbd> | Agent view |
 | <kbd>⌘</kbd> <kbd>D</kbd> | Pin or unpin |
+| <kbd>⌘</kbd> <kbd>E</kbd> | Archive what's open, or take it out again. It keeps running |
 | <kbd>⌘</kbd> <kbd>N</kbd> | New Claude in a folder |
 | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>N</kbd> | New Claude, choosing the account again |
 | <kbd>⌘</kbd> <kbd>T</kbd> | New shell |

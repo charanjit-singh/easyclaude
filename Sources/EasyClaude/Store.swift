@@ -88,6 +88,7 @@ final class Store: ObservableObject {
             pins = list
             savePins()
         }
+        if old != new, archive.contains(old) { archive = archive.map { $0 == old ? new : $0 } }
         if !keepOld { agents.removeAll { $0.key == old } }
         var tries = 0
         func check() {
@@ -144,14 +145,14 @@ final class Store: ObservableObject {
     var pinned: [Agent] { pins.compactMap { id in agents.first { $0.key == id } } }
 
     func unpinned(_ group: Agent.Group) -> [Agent] {
-        let list = agents.filter { $0.group == group && !pins.contains($0.key) }
+        let list = agents.filter { $0.group == group && !pins.contains($0.key) && !archive.contains($0.key) }
         return list.filter { !$0.isAsleep } + list.filter(\.isAsleep)
     }
 
     /// Sidebar order, reused by the Touch Bar and Cmd-1...9.
     var ordered: [Agent] { pinned + Agent.Group.allCases.flatMap(unpinned) }
 
-    var needsYouCount: Int { agents.filter { $0.group == .needsYou }.count }
+    var needsYouCount: Int { ordered.filter { $0.group == .needsYou }.count }
 
     func agent(_ id: String) -> Agent? { agents.first { $0.key == id } }
 
@@ -160,6 +161,39 @@ final class Store: ObservableObject {
         guard case .agent(let current) = selection,
               let i = waiting.firstIndex(where: { $0.key == current }) else { return waiting.first }
         return waiting[(i + 1) % waiting.count]
+    }
+
+    // MARK: Archive
+
+    /// Agents and terminals put out of sight, newest first. They keep running, but don't alert, count or get a number.
+    /// Pinning one, here or in agent view, takes it out.
+    @Published private(set) var archive = UserDefaults.standard.stringArray(forKey: "archive") ?? [] {
+        didSet { UserDefaults.standard.set(archive, forKey: "archive") }
+    }
+
+    var archivedAgents: [Agent] { archive.compactMap(agent) }
+    var archivedLocals: [LocalSession] { archive.compactMap { id in locals.first { $0.id.uuidString == id } } }
+    var shownLocals: [LocalSession] { locals.filter { !archive.contains($0.id.uuidString) } }
+
+    func isArchived(_ pane: Pane) -> Bool {
+        switch pane {
+        case .home: return false
+        case .agent(let id): return archive.contains(id)
+        case .local(let id): return archive.contains(id.uuidString)
+        }
+    }
+
+    func setArchived(_ pane: Pane, _ on: Bool) {
+        let id: String
+        switch pane {
+        case .home: return
+        case .agent(let key): id = key
+        case .local(let uuid): id = uuid.uuidString
+        }
+        // Closed until you open it, or archiving wouldn't put anything out of sight.
+        if on, archivedAgents.isEmpty, archivedLocals.isEmpty, !collapsed.contains("Archived") { toggleCollapsed("Archived") }
+        if on, pins.contains(id) { togglePin(id) }
+        archive = (on ? [id] : []) + archive.filter { $0 != id }
     }
 
     // MARK: Collapsed sidebar groups
@@ -177,6 +211,7 @@ final class Store: ObservableObject {
         let pin = !pins.contains(id)
         if pin { pins.append(id) } else { pins.removeAll { $0 == id } }
         savePins()
+        pinChanges += 1
         let home = agent(id)?.home
         ClaudePins.queue.async { ClaudePins.set([id], pinned: pin, in: home) }
     }
@@ -214,7 +249,12 @@ final class Store: ObservableObject {
         savePins()
     }
 
-    private func savePins() { UserDefaults.standard.set(pins, forKey: "pins") }
+    private func savePins() {
+        UserDefaults.standard.set(pins, forKey: "pins")
+        if archive.contains(where: pins.contains) { archive.removeAll(where: pins.contains) }
+    }
+    /// So a list read just before you changed a pin can't undo it.
+    private var pinChanges = 0
 
     // MARK: Polling
 
@@ -232,6 +272,7 @@ final class Store: ObservableObject {
         guard !polling else { return }
         polling = true
         lastPoll = Date()
+        let changes = pinChanges
         DispatchQueue.global(qos: .utility).async {
             let result = Self.fetch()
             // On the pins queue, so a pin you just changed is written before it's read back.
@@ -248,7 +289,7 @@ final class Store: ObservableObject {
                         guard let name = self.renamed[list[i].key] else { continue }
                         if list[i].name == name { self.renamed[list[i].key] = nil } else { list[i].name = name }
                     }
-                    if let shared { self.share(shared) }
+                    if let shared, changes == self.pinChanges { self.share(shared) }
                     if list != self.agents { self.agents = list }
                     if self.error != nil { self.error = nil }
                 case .failure(let e):

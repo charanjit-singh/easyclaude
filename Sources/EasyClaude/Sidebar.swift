@@ -8,6 +8,7 @@ protocol SidebarActions: AnyObject {
     func newClaude(in cwd: String?)
     func stopAgent(_ agent: Agent)
     func moveAgent(_ id: String, to account: Account?)
+    func toggleArchive(_ pane: Pane)
     func showPalette()
     func showReply(_ id: String)
     func startRename(_ id: String)
@@ -33,30 +34,22 @@ struct Sidebar: View {
                     CommandRow(title: "New shell", icon: "terminal", keys: "⌘T", help: "New shell") { actions?.newShell(in: nil) }
                     section("Pinned", store.pinned)
                     ForEach(Agent.Group.allCases, id: \.self) { g in section(g.label, store.unpinned(g)) }
-                    if !store.locals.isEmpty {
-                        header("Terminals", store.locals.count)
-                        ForEach(store.locals.filter { isShown(.local($0.id), in: "Terminals") }, id: \.id) { s in
-                            let pane = Pane.local(s.id)
-                            if store.editing == s.id.uuidString {
-                                NameField(name: s.title) { actions?.rename(terminal: s.id, to: $0) }
-                            } else {
-                                row(pane, s.title, account: s.account, icon: s.isClaude ? "sparkle" : "terminal",
-                                    buttonIcon: "xmark", buttonHelp: "End terminal (⌘W)",
-                                    onRename: { actions?.startRename(s.id.uuidString) },
-                                    onButton: { actions?.requestClose(pane) })
-                                .contextMenu {
-                                    Button("Rename…") { actions?.startRename(s.id.uuidString) }
-                                    Button("End Terminal…") { actions?.requestClose(pane) }
-                                }
-                            }
-                        }
+                    if !store.shownLocals.isEmpty {
+                        header("Terminals", store.shownLocals.count)
+                        ForEach(store.shownLocals.filter { isShown(.local($0.id), in: "Terminals") }, id: \.id) { terminal($0) }
+                    }
+                    let agents = store.archivedAgents, locals = store.archivedLocals
+                    if agents.count + locals.count > 0 {
+                        header("Archived", agents.count + locals.count, waiting: agents.contains { $0.group == .needsYou })
+                        ForEach(agents.filter { isShown(.agent($0.key), in: "Archived") }, id: \.key) { agent($0) }
+                        ForEach(locals.filter { isShown(.local($0.id), in: "Archived") }, id: \.id) { terminal($0) }
                     }
                 }
                 .padding(.horizontal, 10)
                 .padding(.top, 6)
                 .padding(.bottom, 16)
                 .animation(.spring(response: 0.32, dampingFraction: 0.8), value: store.selection)
-                .animation(.spring(response: 0.4, dampingFraction: 0.85), value: store.ordered.map(\.key))
+                .animation(.spring(response: 0.4, dampingFraction: 0.85), value: store.ordered.map(\.key) + store.archive)
             }
             // Fade rows out at the bottom instead of cutting them with a line.
             .mask(VStack(spacing: 0) {
@@ -78,8 +71,8 @@ struct Sidebar: View {
         return "⌘\(i + 1)"
     }
 
-    private func header(_ title: String, _ count: Int) -> some View {
-        GroupHeader(title: title, count: count, collapsed: store.collapsed.contains(title)) {
+    private func header(_ title: String, _ count: Int, waiting: Bool = false) -> some View {
+        GroupHeader(title: title, count: count, waiting: waiting, collapsed: store.collapsed.contains(title)) {
             withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { store.toggleCollapsed(title) }
         }
     }
@@ -102,51 +95,74 @@ struct Sidebar: View {
     private func section(_ title: String, _ list: [Agent]) -> some View {
         if !list.isEmpty {
             header(title, list.count)
-            ForEach(list.filter { isShown(.agent($0.key), in: title) }, id: \.key) { a in
-                let pane = Pane.agent(a.key)
-                let isPinned = store.pins.contains(a.key)
-                if store.editing == a.key {
-                    NameField(name: a.title) { actions?.rename(a.key, to: $0) }
-                } else {
-                row(pane, a.title, detail: store.moving.contains(a.key) ? "moving…" : number(a) ?? (a.cwd == NSHomeDirectory() ? "~" : a.folder), account: a.account, isOther: a.home != nil, group: a.group, asleep: a.isAsleep,
-                    buttonIcon: isPinned ? "pin.slash" : "pin", buttonHelp: isPinned ? "Unpin" : "Pin",
-                    onReply: a.group == .needsYou ? { actions?.showReply(a.key) } : nil,
-                    onRename: { actions?.startRename(a.key) },
-                    onButton: { store.togglePin(a.key) })
-                .contextMenu {
-                    Button("Reply…") { actions?.showReply(a.key) }
-                    Button("Rename…") { actions?.startRename(a.key) }
-                    Button(isPinned ? "Unpin" : "Pin") { store.togglePin(a.key) }
-                    if isPinned {
-                        Button("Move Up") { store.movePin(a.key, by: -1) }
-                        Button("Move Down") { store.movePin(a.key, by: 1) }
+            ForEach(list.filter { isShown(.agent($0.key), in: title) }, id: \.key) { agent($0) }
+        }
+    }
+
+    @ViewBuilder
+    private func agent(_ a: Agent) -> some View {
+        let pane = Pane.agent(a.key), isArchived = store.isArchived(pane)
+        let isPinned = store.pins.contains(a.key)
+        if store.editing == a.key {
+            NameField(name: a.title) { actions?.rename(a.key, to: $0) }
+        } else {
+        row(pane, a.title, detail: store.moving.contains(a.key) ? "moving…" : number(a) ?? (a.cwd == NSHomeDirectory() ? "~" : a.folder), account: a.account, isOther: a.home != nil, group: a.group, asleep: a.isAsleep,
+            buttonIcon: isArchived ? "tray.and.arrow.up" : isPinned ? "pin.slash" : "pin",
+            buttonHelp: isArchived ? "Take out of archive" : isPinned ? "Unpin" : "Pin",
+            onReply: a.group == .needsYou ? { actions?.showReply(a.key) } : nil,
+            onRename: { actions?.startRename(a.key) },
+            onButton: { if isArchived { actions?.toggleArchive(pane) } else { store.togglePin(a.key) } })
+        .contextMenu {
+            Button("Reply…") { actions?.showReply(a.key) }
+            Button("Rename…") { actions?.startRename(a.key) }
+            Button(isPinned ? "Unpin" : "Pin") { store.togglePin(a.key) }
+            Button(isArchived ? "Take Out of Archive" : "Archive") { actions?.toggleArchive(pane) }
+            if isPinned {
+                Button("Move Up") { store.movePin(a.key, by: -1) }
+                Button("Move Down") { store.movePin(a.key, by: 1) }
+            }
+            Divider()
+            if let cwd = a.cwd {
+                Button("New Claude Here") { actions?.newClaude(in: cwd) }
+                Button("New Shell Here") { actions?.newShell(in: cwd) }
+                Button("Show Folder in Finder") { NSWorkspace.shared.open(URL(fileURLWithPath: cwd)) }
+            }
+            Divider()
+            if store.opened.contains(pane) {
+                Button("Detach (keeps running)") { actions?.close(pane) }
+            }
+            let others = MainController.destinations(a, store.accounts)
+            if !others.isEmpty || a.home != nil {
+                Menu("Move to Another Account") {
+                    if a.home != nil {
+                        let main = store.accounts.first { $0.active == true }
+                        Button("Back to Main Account" + (main.map { " (\($0.name))" } ?? "") + "…") { actions?.moveAgent(a.key, to: nil) }
+                        if !others.isEmpty { Divider() }
                     }
-                    Divider()
-                    if let cwd = a.cwd {
-                        Button("New Claude Here") { actions?.newClaude(in: cwd) }
-                        Button("New Shell Here") { actions?.newShell(in: cwd) }
-                        Button("Show Folder in Finder") { NSWorkspace.shared.open(URL(fileURLWithPath: cwd)) }
+                    ForEach(others, id: \.key) { to in
+                        Button(to.name + (to.used.map { " (\(Int($0))% used)" } ?? "") + "…") { actions?.moveAgent(a.key, to: to) }
                     }
-                    Divider()
-                    if store.opened.contains(pane) {
-                        Button("Detach (keeps running)") { actions?.close(pane) }
-                    }
-                    let others = MainController.destinations(a, store.accounts)
-                    if !others.isEmpty || a.home != nil {
-                        Menu("Move to Another Account") {
-                            if a.home != nil {
-                                let main = store.accounts.first { $0.active == true }
-                                Button("Back to Main Account" + (main.map { " (\($0.name))" } ?? "") + "…") { actions?.moveAgent(a.key, to: nil) }
-                                if !others.isEmpty { Divider() }
-                            }
-                            ForEach(others, id: \.key) { to in
-                                Button(to.name + (to.used.map { " (\(Int($0))% used)" } ?? "") + "…") { actions?.moveAgent(a.key, to: to) }
-                            }
-                        }
-                    }
-                    if a.pid != nil { Button("Stop Agent…") { actions?.stopAgent(a) } }
                 }
-                }
+            }
+            if a.pid != nil { Button("Stop Agent…") { actions?.stopAgent(a) } }
+        }
+        }
+    }
+
+    @ViewBuilder
+    private func terminal(_ s: LocalSession) -> some View {
+        let pane = Pane.local(s.id)
+        if store.editing == s.id.uuidString {
+            NameField(name: s.title) { actions?.rename(terminal: s.id, to: $0) }
+        } else {
+            row(pane, s.title, account: s.account, icon: s.isClaude ? "sparkle" : "terminal",
+                buttonIcon: "xmark", buttonHelp: "End terminal (⌘W)",
+                onRename: { actions?.startRename(s.id.uuidString) },
+                onButton: { actions?.requestClose(pane) })
+            .contextMenu {
+                Button("Rename…") { actions?.startRename(s.id.uuidString) }
+                Button(store.isArchived(pane) ? "Take Out of Archive" : "Archive") { actions?.toggleArchive(pane) }
+                Button("End Terminal…") { actions?.requestClose(pane) }
             }
         }
     }
@@ -184,6 +200,8 @@ private struct NameField: View {
 private struct GroupHeader: View {
     let title: String
     let count: Int
+    /// Something in it needs you, which you can't see while it's closed.
+    let waiting: Bool
     let collapsed: Bool
     let toggle: () -> Void
     @State private var hover = false
@@ -198,6 +216,7 @@ private struct GroupHeader: View {
                     .rotationEffect(.degrees(collapsed ? 0 : 90))
                     .opacity(hover || collapsed ? 1 : 0)
                 Spacer()
+                if collapsed, waiting { Circle().fill(Color(nsColor: Agent.Group.needsYou.color)).frame(width: 5, height: 5) }
                 if collapsed { Text("\(count)").monospacedDigit() }
             }
             .font(themes.current.font(11, .medium))
@@ -210,7 +229,7 @@ private struct GroupHeader: View {
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
-        .accessibilityLabel("\(title), \(count)")
+        .accessibilityLabel("\(title), \(count)" + (waiting ? ", needs you" : ""))
         .accessibilityHint(collapsed ? "Expands the group" : "Collapses the group")
     }
 }

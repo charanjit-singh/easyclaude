@@ -326,6 +326,18 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         if let last = visited.last(where: { terminals[$0] != nil }) { show(last, byItself: true) } else { open(.home, byItself: true) }
     }
 
+    /// Puts it away or takes it out. Whatever runs in it keeps running.
+    func toggleArchive(_ pane: Pane) {
+        if case .agent(let id) = pane, store.moving.contains(id) { return NSSound.beep() }
+        let on = !store.isArchived(pane)
+        store.setArchived(pane, on)
+        guard on, terminals[pane] != nil else { return }
+        // Out of sight, so not something to come back to either.
+        if case .agent = pane { return close(pane) }
+        if store.selection == pane { goBackToLast() }
+        visited.removeAll { $0 == pane }
+    }
+
     /// Where the app was when it last quit.
     func openLast() {
         let saved = UserDefaults.standard.string(forKey: "lastPane") ?? ""
@@ -515,6 +527,7 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         held[pane] = nil
         store.opened.remove(pane)
         if case .local(let id) = pane {
+            store.setArchived(pane, false)
             store.locals.removeAll { $0.id == id }
             extensions.refreshAll()
         }
@@ -763,6 +776,9 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
             PaletteItem(id: a.key, title: a.title, detail: a.folder, group: a.group,
                         shortcut: i < 9 ? "⌘\(i + 1)" : "", run: { [weak self] in self?.open(.agent(a.key)) })
         }
+        items += store.archivedAgents.map { a in
+            PaletteItem(id: a.key, title: a.title, detail: "Archived", group: a.group, whenTyped: true, run: { [weak self] in self?.open(.agent(a.key)) })
+        }
         items += store.locals.map { s in
             PaletteItem(id: s.id.uuidString, title: s.title, detail: "Terminal", icon: s.isClaude ? "sparkle" : "terminal",
                         run: { [weak self] in self?.open(.local(s.id)) })
@@ -783,6 +799,7 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         command("New Shell", "terminal", "⌘T") { [weak self] in self?.newShell(in: nil) }
         if case .agent(let id) = store.selection, let a = store.agent(id) {
             command(store.pins.contains(id) ? "Unpin \(a.title)" : "Pin \(a.title)", "pin", "⌘D") { [weak self] in self?.store.togglePin(id) }
+            command(store.isArchived(.agent(id)) ? "Take \(a.title) out of Archive" : "Archive \(a.title)", "archivebox", "⌘E") { [weak self] in self?.toggleArchive(.agent(id)) }
             if let cwd = a.cwd {
                 command("New Claude in \(a.folder)", "plus", "") { [weak self] in self?.newClaude(in: cwd) }
                 command("New Shell in \(a.folder)", "terminal", "") { [weak self] in self?.newShell(in: cwd) }
@@ -816,7 +833,7 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     @objc func goBack(_ s: Any?) { step(-1) }
     /// Moves through the sidebar in the order it's shown.
     private func step(_ d: Int) {
-        let panes = [Pane.home] + store.ordered.map { .agent($0.key) } + store.locals.map { .local($0.id) }
+        let panes = [Pane.home] + store.ordered.map { .agent($0.key) } + store.shownLocals.map { .local($0.id) }
         let i = panes.firstIndex(of: store.selection) ?? 0
         open(panes[(i + d + panes.count) % panes.count])
     }
@@ -828,6 +845,7 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         if list.indices.contains(s.tag) { open(.agent(list[s.tag].key)) }
     }
     @objc func togglePin(_ s: Any?) { if case .agent(let id) = store.selection { store.togglePin(id) } }
+    @objc func archiveCurrent(_ s: Any?) { if store.selection != .home { toggleArchive(store.selection) } }
     @objc func menuNewClaude(_ s: Any?) { newClaude(in: nil) }
     @objc func menuNewClaudeAs(_ s: Any?) { newClaude(in: nil, ask: true) }
     @objc func menuNewShell(_ s: Any?) { newShell(in: nil) }
@@ -1013,6 +1031,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(agents, "Next Needing You", #selector(MainController.goNext), "j", target: main)
         add(agents, "Reply to Waiting Agents", #selector(MainController.replyToWaiting), "r", target: main)
         add(agents, "Pin or Unpin", #selector(MainController.togglePin), "d", target: main)
+        add(agents, "Archive or Take Out", #selector(MainController.archiveCurrent), "e", target: main)
         agents.addItem(.separator())
         add(agents, "Skip Permission Prompts", #selector(MainController.toggleSkipPermissions), "", target: main)
         add(agents, "Touch Bar Buddy", #selector(MainController.toggleBuddy), "", target: main)
