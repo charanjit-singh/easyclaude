@@ -180,7 +180,7 @@ where you trust the project, because Claude will then run commands and edit file
 
 ## How it works
 
-About 4900 lines of Swift and a small C helper, with [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) as the terminal.
+About 5600 lines of Swift and a small C helper, with [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) as the terminal.
 
 - The sidebar reads `claude agents --json` every few seconds.
 - Terminals run in a small helper, so they can carry on after you quit. They end when you restart the Mac.
