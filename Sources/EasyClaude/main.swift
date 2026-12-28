@@ -235,6 +235,7 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     }
 
     @objc func chooseTheme(_ i: NSMenuItem) { Themes.shared.select(i.representedObject as? String ?? "glass") }
+    @objc func toggleMotion(_ s: Any?) { Motion.isOn.toggle() }
     @objc func openThemes(_ s: Any?) {
         try? FileManager.default.createDirectory(at: Themes.userFolder, withIntermediateDirectories: true)
         NSWorkspace.shared.open(Themes.userFolder)
@@ -823,8 +824,12 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         command("Toggle Sidebar", "sidebar.left", "⌘B") { [weak self] in self?.flipSidebar(nil) }
         command("Toggle Panel", "sidebar.right", "⌘I") { [weak self] in self?.flipPanel(nil) }
         for t in Themes.shared.all where t.id != Themes.shared.current.id {
-            items.append(PaletteItem(id: "theme/\(t.id)", title: t.name, detail: "Theme", icon: "paintpalette", whenTyped: true,
+            items.append(PaletteItem(id: "theme/\(t.id)", title: t.name, detail: t.movieURL == nil ? "Theme" : "Theme, can move", icon: "paintpalette", whenTyped: true,
                                      run: { Themes.shared.select(t.id) }))
+        }
+        if Themes.shared.current.movieURL != nil {
+            items.append(PaletteItem(id: "theme/motion", title: Motion.isOn ? "Stop Background Motion" : "Allow Background Motion", detail: "Theme",
+                                     icon: "wind", whenTyped: true, run: { Motion.isOn.toggle() }))
         }
         items.append(PaletteItem(id: "theme/picture", title: "Use a Picture as Background…", detail: "Theme", icon: "photo", whenTyped: true,
                                  run: { [weak self] in self?.usePicture(nil) }))
@@ -1081,12 +1086,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func listThemes(_ menu: NSMenu) {
         let themes = Themes.shared
         themes.reload()
-        for t in themes.all {
+        func add(_ t: Theme) {
             let i = menu.addItem(withTitle: t.name, action: #selector(MainController.chooseTheme(_:)), keyEquivalent: "")
             i.target = main
             i.representedObject = t.id
             i.state = t.id == themes.current.id ? .on : .off
             if t.id == "glass" { menu.addItem(.separator()) }
+        }
+        let moving = themes.all.filter { $0.movieURL != nil }
+        themes.all.filter { $0.movieURL == nil }.forEach(add)
+        if !moving.isEmpty {
+            menu.addItem(.separator())
+            menu.addItem(withTitle: "Can Move", action: nil, keyEquivalent: "")
+            moving.forEach(add)
+            let i = menu.addItem(withTitle: "Allow Motion", action: #selector(MainController.toggleMotion(_:)), keyEquivalent: "")
+            i.target = main
+            i.state = Motion.isOn ? .on : .off
+            i.toolTip = "Rests while you're in another app, on battery, or if your Mac is set to reduce motion."
         }
         for e in themes.errors { menu.addItem(withTitle: "⚠️ " + e, action: nil, keyEquivalent: "") }
         menu.addItem(.separator())

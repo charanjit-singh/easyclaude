@@ -1,4 +1,5 @@
 import AppKit
+import IOKit.ps
 import SwiftUI
 
 extension View {
@@ -35,6 +36,9 @@ final class BackdropView: NSView {
     /// A softened copy of the picture, shown only behind the session so its detail doesn't fight the text.
     private let pane = CALayer()
     private let soft = CALayer()
+    private var theme = Theme.glass
+    /// Stopped before it is let go, so a late frame can't land on the next picture.
+    private var motion: Motion? { willSet { motion?.isPlaying = false } }
     var session = NSRect.zero { didSet { if session != oldValue { needsLayout = true } } }
 
     init() {
@@ -57,8 +61,49 @@ final class BackdropView: NSView {
             v.autoresizingMask = [.width, .height]
             addSubview(v)
         }
+        let center = NotificationCenter.default
+        for n in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification, .NSProcessInfoPowerStateDidChange,
+                  NSWindow.didChangeOcclusionStateNotification, Motion.changed] {
+            center.addObserver(self, selector: #selector(moveOrRest), name: n, object: nil)
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(moveOrRest),
+                                                          name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        // Plugged in or unplugged. This view lives as long as the app.
+        if let plug = IOPSNotificationCreateRunLoopSource({ BackdropView.from($0)?.moveOrRest() }, Unmanaged.passUnretained(self).toOpaque())?.takeRetainedValue() {
+            CFRunLoopAddSource(CFRunLoopGetMain(), plug, .defaultMode)
+        }
     }
     required init?(coder: NSCoder) { fatalError() }
+    private static func from(_ p: UnsafeMutableRawPointer?) -> BackdropView? { p.map { Unmanaged.fromOpaque($0).takeUnretainedValue() } }
+
+    /// Moves only while the app is in front, in view, plugged in, and nobody asked for less motion.
+    @objc private func moveOrRest() {
+        guard Thread.isMainThread else { return DispatchQueue.main.async { self.moveOrRest() } }
+        guard Motion.isOn, let url = theme.movieURL else {
+            if motion != nil { motion = nil; still() }
+            return
+        }
+        if motion == nil {
+            motion = Motion(url, blur: theme.blur) { [weak self] frame, soft in
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                self?.picture.contents = frame
+                self?.soft.contents = soft
+                CATransaction.commit()
+            }
+        }
+        motion?.isPlaying = NSApp.isActive && window?.occlusionState.contains(.visible) == true && !Motion.onBattery
+            && !ProcessInfo.processInfo.isLowPowerModeEnabled && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+
+    private func still() {
+        let image = theme.look == .glass ? nil : theme.imageURL.flatMap(Themes.load)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        picture.contents = image
+        soft.contents = image?.softened(theme.blur)
+        CATransaction.commit()
+    }
 
     func show(_ t: Theme) {
         CATransaction.begin()
@@ -68,12 +113,13 @@ final class BackdropView: NSView {
         Self.paint(base, t.background ?? Fill([Hex("#141418")!]))
         title.isHidden = t.titleBar == nil
         if let bar = t.titleBar { Self.paint(title, bar) }
-        let image = t.look == .glass ? nil : t.imageURL.flatMap(Themes.load)
-        picture.contents = image
-        soft.contents = image?.softened(t.blur)
+        theme = t
+        motion = nil
+        still()
         pane.cornerRadius = t.look == .flat ? 0 : t.radius(8)
         CATransaction.commit()
         needsLayout = true
+        moveOrRest()
     }
 
     private static func paint(_ l: CAGradientLayer, _ f: Fill) {

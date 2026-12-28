@@ -31,6 +31,7 @@ Choose it from the menu. After an edit, choose it again to see the change. If th
 | `style` | `flat` (default), `bevel` for grey 3D edges, `glossy` for shiny buttons, or `glass` for the blurred desktop |
 | `background` | Fill behind everything |
 | `image` | Picture behind everything: a file beside the theme, or a full path. PNG, JPEG, HEIC and more; GIFs don't move |
+| `movie` | A video that takes the place of `image` while **View > Theme > Allow Motion** is on. MP4 or MOV, shown without sound at up to 15 frames a second, in a loop. It rests while you're in another app or on battery |
 | `titleBar`, `sidebar` | Fills |
 | `text`, `font` | Sidebar text colour, and any font on your Mac |
 | `selection`, `selectionText` | The highlighted row: a fill, and its text colour |

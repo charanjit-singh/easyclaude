@@ -63,6 +63,7 @@ struct Theme: Decodable, Identifiable {
     var font: String?
     var background: Fill?
     var image: String?
+    var movie: String?
     var titleBar: Fill?
     var sidebar: Fill?
     var text: Hex?
@@ -78,7 +79,7 @@ struct Theme: Decodable, Identifiable {
     var id = "glass"
     var url: URL?
     private enum CodingKeys: String, CodingKey {
-        case name, style, font, background, image, titleBar, sidebar, text, selection, selectionText, button, buttonText,
+        case name, style, font, background, image, movie, titleBar, sidebar, text, selection, selectionText, button, buttonText,
              progress, corners, windowButtons, terminal
     }
 
@@ -106,10 +107,12 @@ struct Theme: Decodable, Identifiable {
     /// How much the picture is softened behind the session, in points.
     var blur: Double { min(max(terminal?.blur ?? 5, 0), 60) }
 
-    var imageURL: URL? {
-        guard let image else { return nil }
-        if image.hasPrefix("/") || image.hasPrefix("~") { return URL(fileURLWithPath: (image as NSString).expandingTildeInPath) }
-        return url?.deletingLastPathComponent().appendingPathComponent(image)
+    var imageURL: URL? { file(image) }
+    var movieURL: URL? { image == nil || look == .glass ? nil : file(movie) }
+    private func file(_ name: String?) -> URL? {
+        guard let name else { return nil }
+        if name.hasPrefix("/") || name.hasPrefix("~") { return URL(fileURLWithPath: (name as NSString).expandingTildeInPath) }
+        return url?.deletingLastPathComponent().appendingPathComponent(name)
     }
 }
 
