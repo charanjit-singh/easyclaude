@@ -1,0 +1,3 @@
+#!/bin/bash
+# An invented timer for screenshots.
+echo '{"title":"Pomodoro","icon":"timer","status":"18m","items":[{"type":"menu","label":"Focus","detail":"18m left","value":72,"options":[{"title":"Stop Pomodoro","action":"stop"}]}]}'

@@ -114,9 +114,13 @@ final class SeamlessSplitView: NSSplitView {
 /// Status dot. The pulse is a Core Animation loop, so it costs the app nothing while it runs.
 struct StatusDot: NSViewRepresentable {
     let group: Agent.Group
+    var asleep = false
 
     func makeNSView(context: Context) -> DotView { DotView() }
-    func updateNSView(_ view: DotView, context: Context) { view.show(group) }
+    func updateNSView(_ view: DotView, context: Context) {
+        view.show(group)
+        view.asleep = asleep
+    }
     func sizeThatFits(_ p: ProposedViewSize, nsView: DotView, context: Context) -> CGSize? {
         CGSize(width: 16, height: 16)
     }
@@ -125,6 +129,10 @@ struct StatusDot: NSViewRepresentable {
         private let ring = CALayer()
         private let dot = CALayer()
         private var group: Agent.Group?
+        /// A small dot, like the one agent view uses for finished agents that aren't running.
+        var asleep = false {
+            didSet { if asleep != oldValue { dot.transform = asleep ? CATransform3DMakeScale(0.5, 0.5, 1) : CATransform3DIdentity } }
+        }
 
         override init(frame: NSRect) {
             super.init(frame: NSRect(x: 0, y: 0, width: 16, height: 16))

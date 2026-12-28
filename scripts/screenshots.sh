@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Retake the raw captures in assets/raw, then build the README pictures from them, using the invented demo agents, never your own.
+# Retake the Touch Bar and window captures in assets/raw, then build the README pictures from them, using the invented demo agents, never your own.
 #   ./scripts/screenshots.sh
 # Needs a Mac with a Touch Bar, Google Chrome, and Accessibility + Screen Recording access for your terminal.
 # Don't touch the Mac while it runs (about 30 seconds). Look at every picture before committing.
@@ -18,7 +18,6 @@ $1
 end tell"; }
 menu() { se "click menu item \"$1\" of menu \"$2\" of menu bar item \"$2\" of menu bar 1" >/dev/null; }
 front() { [[ $(osascript -e 'tell application "System Events" to get unix id of first process whose frontmost is true') == $APP ]]; }
-window() { screencapture -x -o -l$WINDOW $1; echo "saved $1"; }
 
 # The Touch Bar belongs to whichever app is in front. Saving it while another app is there could
 # publish real agent names, so check on both sides of the capture and give up otherwise.
@@ -44,26 +43,10 @@ set size of window 1 to {1060, 700}' >/dev/null
 menu "Go to Agent 1" Agents
 sleep 1.5
 
-cat > $TMP/window.swift <<'S'
-import CoreGraphics
-let pid = Int(CommandLine.arguments[1])!
-let all = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as! [[String: Any]]
-func area(_ w: [String: Any]) -> Double {
-    let b = w["kCGWindowBounds"] as! [String: Any]
-    return (b["Width"] as! Double) * (b["Height"] as! Double)
-}
-let mine = all.filter { $0["kCGWindowOwnerPID"] as? Int == pid && $0["kCGWindowLayer"] as? Int == 0 }
-print(mine.max { area($0) < area($1) }!["kCGWindowNumber"]!)
-S
-WINDOW=$(swift $TMP/window.swift $APP)
-
-window assets/raw/window.png
 touchbar assets/raw/touchbar-agents.png
-menu "Search…" Agents; sleep 0.7
-window assets/raw/search.png
-menu "Search…" Agents
 touch $DEMO_ALERT_FILE; sleep 5
 touchbar assets/raw/touchbar-alert.png
 
+./scripts/theme-shots.sh scenes
 ./scripts/compose.sh
 echo "assets/raw/touchbar-keys.png has no agent names and needs a finger on the keyboard button, so it's left as it is."

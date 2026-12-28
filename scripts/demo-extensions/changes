@@ -1,0 +1,16 @@
+#!/bin/bash
+# Invented changes for screenshots.
+[[ -z $EASYCLAUDE_AGENT ]] && { echo '{"session":true}'; exit; }
+case "$1 $2" in
+  "panel ") cat <<'J'
+{"items":[{"type":"heading","label":"storefront  ·  main"},
+ {"type":"row","label":"PayButton.tsx","note":"src/checkout","icon":"pencil.circle","color":"orange","detail":"+3  -1","page":"PayButton.tsx"},
+ {"type":"row","label":"PayButton.test.tsx","note":"src/checkout","icon":"pencil.circle","color":"orange","detail":"+18  -2","page":"x"},
+ {"type":"row","label":"idle.ts","note":"src/lib","icon":"plus.circle","color":"green","detail":"new","page":"x"},
+ {"type":"row","label":"safari-hack.js","note":"public","icon":"minus.circle","color":"red","detail":"deleted","page":"x"}],
+ "footer":[{"type":"buttons","options":[{"title":"Ask Claude to Commit","send":"Commit"}]}]}
+J
+  ;;
+  panel*) echo '{"items":[{"type":"code","language":"diff","text":"@@ -41,1 +41,3 @@\n-  requestIdleCallback(() => startPayment(cart));\n+  const idle = window.requestIdleCallback\n+    ?? ((run) => setTimeout(run, 0));\n+  idle(() => startPayment(cart));"}]}' ;;
+  *) echo '{"session":true,"lazy":true,"title":"Changes","icon":"plus.forwardslash.minus","status":"4"}' ;;
+esac

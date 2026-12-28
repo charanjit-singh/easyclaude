@@ -1,0 +1,24 @@
+#!/usr/bin/perl
+# A to-do list for each session. Type to add, click to finish.
+use strict; use warnings; use JSON::PP;
+my $folder = "$ENV{HOME}/.cache/easyclaude/notes";
+(my $key = $ENV{EASYCLAUDE_AGENT} || 'general') =~ s/[^\w-]/_/g;
+my $file = "$folder/$key";
+my @notes = -f $file ? do { open my $h, '<', $file or die; map { chomp; $_ } <$h> } : ();
+
+if (($ARGV[0] // '') eq 'action') {
+  my ($action, $text) = @ARGV[1, 2];
+  if ($action eq 'add') { $text =~ s/\s+/ /g; push @notes, $text }
+  elsif ($action =~ /^done (\d+)$/) { splice @notes, $1, 1 }
+  system 'mkdir', '-p', $folder;
+  open my $h, '>', $file or do { print "Can't save: $!"; exit 1 };
+  print $h "$_\n" for @notes;
+  exit;
+}
+utf8::decode($_) for @notes;
+print JSON::PP->new->ascii->encode({
+  title => 'Notes', icon => 'checklist', session => JSON::PP::true, @notes ? (status => @notes . '') : (),
+  items => [@notes ? map { { type => 'row', label => $notes[$_], icon => 'circle', action => "done $_" } } 0 .. $#notes
+                   : { label => 'Nothing to do in this session.' }],
+  footer => [{ type => 'input', label => 'Add a note', action => 'add' }],
+});

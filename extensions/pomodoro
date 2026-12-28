@@ -22,10 +22,12 @@ if [[ -n $end ]] && ((now >= end)); then
   fi
 fi
 
+about='"title":"Pomodoro","icon":"timer"'
 if [[ -z $phase ]]; then
-  echo '{"refresh":3600,"items":[{"type":"menu","label":"Pomodoro","detail":"25m","options":[{"title":"Start 25 Minutes","action":"start"}]}]}'
+  echo "{$about,\"refresh\":3600,\"items\":[{\"label\":\"25 minutes of focus, then a 5 minute break.\"},{\"type\":\"buttons\",\"options\":[{\"title\":\"Start\",\"icon\":\"play.fill\",\"active\":true,\"action\":\"start\"}]}]}"
 else
   left=$((end - now)) mins=$(((end - now + 59) / 60))m
   [[ $phase == focus ]] && label=Focus total=1500 || label=Break total=300
-  echo "{\"refresh\":$((left < 10 ? left : 10)),\"touchBar\":\"$label $mins\",\"items\":[{\"type\":\"menu\",\"label\":\"$label\",\"detail\":\"$mins left\",\"value\":$((left * 100 / total)),\"options\":[{\"title\":\"Stop Pomodoro\",\"action\":\"stop\"},{\"title\":\"Restart 25 Minutes\",\"action\":\"start\"}]}]}"
+  part=$((left * 100 / total))
+  echo "{$about,\"refresh\":$((left < 10 ? left : 10)),\"status\":\"$mins\",\"touchBar\":\"$label $mins\",\"items\":[{\"type\":\"menu\",\"label\":\"$label\",\"detail\":\"$mins left\",\"value\":$part,\"options\":[{\"title\":\"Stop Pomodoro\",\"action\":\"stop\"},{\"title\":\"Restart 25 Minutes\",\"action\":\"start\"}]}]}"
 fi

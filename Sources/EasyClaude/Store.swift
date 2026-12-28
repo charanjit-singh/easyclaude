@@ -3,7 +3,7 @@ import Combine
 
 struct Agent: Decodable, Equatable {
     let id: String?
-    let name: String?
+    var name: String?
     let cwd: String?
     let state: String?
     let status: String?
@@ -13,6 +13,9 @@ struct Agent: Decodable, Equatable {
     var key: String { id ?? "" }
     var title: String { (name?.isEmpty == false ? name : nil) ?? key }
     var folder: String { ((cwd ?? "") as NSString).lastPathComponent }
+
+    /// Finished and no longer running. Opening it wakes it up.
+    var isAsleep: Bool { pid == nil && group == .done }
 
     enum Group: Int, CaseIterable { case needsYou, working, done }
     var group: Group {
@@ -98,7 +101,8 @@ final class Store: ObservableObject {
     var pinned: [Agent] { pins.compactMap { id in agents.first { $0.key == id } } }
 
     func unpinned(_ group: Agent.Group) -> [Agent] {
-        agents.filter { $0.group == group && !pins.contains($0.key) }
+        let list = agents.filter { $0.group == group && !pins.contains($0.key) }
+        return list.filter { !$0.isAsleep } + list.filter(\.isAsleep)
     }
 
     /// Sidebar order, reused by the Touch Bar and Cmd-1...9.
@@ -127,8 +131,37 @@ final class Store: ObservableObject {
     // MARK: Pins
 
     func togglePin(_ id: String) {
-        if let i = pins.firstIndex(of: id) { pins.remove(at: i) } else { pins.append(id) }
+        let pin = !pins.contains(id)
+        if pin { pins.append(id) } else { pins.removeAll { $0 == id } }
         savePins()
+        ClaudePins.queue.async { ClaudePins.set([id], pinned: pin) }
+    }
+
+    /// Agent view and the sidebar show the same pins. The order here stays your own.
+    private func share(_ claude: [String]) {
+        guard !UserDefaults.standard.bool(forKey: "pinsShared") else {
+            let merged = pins.filter(claude.contains) + claude.filter { !pins.contains($0) }
+            if merged != pins { pins = merged; savePins() }
+            return
+        }
+        // The first time, keep what was pinned on either side.
+        UserDefaults.standard.set(true, forKey: "pinsShared")
+        let mine = pins.filter { !claude.contains($0) }
+        pins += claude.filter { !pins.contains($0) }
+        savePins()
+        if !mine.isEmpty { ClaudePins.queue.async { ClaudePins.set(mine, pinned: true) } }
+    }
+
+    // MARK: Names
+
+    /// The agent whose name is being edited in the sidebar.
+    @Published var editing: String?
+    /// New names Claude hasn't reported back yet.
+    private var renamed: [String: String] = [:]
+
+    func setName(_ id: String, _ name: String?) {
+        renamed[id] = name
+        if let name, let i = agents.firstIndex(where: { $0.key == id }) { agents[i].name = name }
     }
 
     func movePin(_ id: String, by offset: Int) {
@@ -157,10 +190,17 @@ final class Store: ObservableObject {
         lastPoll = Date()
         DispatchQueue.global(qos: .utility).async {
             let result = Self.fetch()
+            // On the pins queue, so a pin you just changed is written before it's read back.
+            let shared = ClaudePins.queue.sync { ClaudePins.read() }
             DispatchQueue.main.async {
                 self.polling = false
                 switch result {
-                case .success(let list):
+                case .success(var list):
+                    for i in list.indices {
+                        guard let name = self.renamed[list[i].key] else { continue }
+                        if list[i].name == name { self.renamed[list[i].key] = nil } else { list[i].name = name }
+                    }
+                    if let shared { self.share(shared) }
                     if list != self.agents { self.agents = list }
                     if self.error != nil { self.error = nil }
                 case .failure(let e):
@@ -172,7 +212,7 @@ final class Store: ObservableObject {
 
     private static func fetch() -> Result<[Agent], Error> {
         Result {
-            let data = try run(["agents", "--json"])
+            let data = try run(["agents", "--json", "--all"])
             return try JSONDecoder().decode([Agent].self, from: data)
                 .filter { $0.id != nil }
                 .sorted { ($0.startedAt ?? 0, $0.key) > ($1.startedAt ?? 0, $1.key) }
@@ -180,11 +220,11 @@ final class Store: ObservableObject {
     }
 
     @discardableResult
-    static func run(_ args: [String], executable: URL = URL(fileURLWithPath: claudePath)) throws -> Data {
+    static func run(_ args: [String], executable: URL = URL(fileURLWithPath: claudePath), extra: [String: String] = [:]) throws -> Data {
         let p = Process()
         p.executableURL = executable
         p.arguments = args
-        p.environment = environment
+        p.environment = environment.merging(extra) { $1 }
         p.currentDirectoryURL = URL(fileURLWithPath: NSHomeDirectory())
         let out = Pipe()
         p.standardOutput = out
@@ -198,9 +238,47 @@ final class Store: ObservableObject {
         p.waitUntilExit()
         watchdog.cancel()
         guard p.terminationStatus == 0 else {
+            // Whatever it printed explains the problem best.
+            let said = String(decoding: data.prefix(600), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             throw NSError(domain: "EasyClaude", code: Int(p.terminationStatus), userInfo: [
-                NSLocalizedDescriptionKey: "\(executable.lastPathComponent) \(args.first ?? "") failed (exit \(p.terminationStatus))"])
+                NSLocalizedDescriptionKey: !said.isEmpty ? said : "\(executable.lastPathComponent) \(args.first ?? "") failed (exit \(p.terminationStatus))"])
         }
         return data
+    }
+}
+
+/// The pins in Claude's own agent view.
+enum ClaudePins {
+    static let queue = DispatchQueue(label: "pins")
+    /// Nil when trying the app with made-up agents, so they never end up in your real pins.
+    private static let file: URL? = {
+        let env = ProcessInfo.processInfo.environment
+        return env["EASYCLAUDE_CLI"] != nil && env["CLAUDE_CONFIG_DIR"] == nil ? nil : AgentNote.configFolder.appendingPathComponent("jobs/pins.json")
+    }()
+
+    static func read() -> [String]? {
+        file.flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode([String].self, from: $0) }
+    }
+
+    static func set(_ ids: [String], pinned: Bool) {
+        guard let file else { return }
+        // Claude guards this file with a lock folder. Hold the same one, so neither side loses a change.
+        let lock = file.path + ".lock"
+        // Left behind by something that crashed. Claude also gives up on it after 10 seconds.
+        if let made = (try? FileManager.default.attributesOfItem(atPath: lock))?[.modificationDate] as? Date, -made.timeIntervalSinceNow > 10 { rmdir(lock) }
+        var held = false
+        for _ in 0..<20 where !held {
+            held = mkdir(lock, 0o755) == 0
+            if !held { usleep(50_000) }
+        }
+        guard held else { return }
+        defer { rmdir(lock) }
+        // An unreadable file is left alone.
+        guard var list = read() ?? (FileManager.default.fileExists(atPath: file.path) ? nil : []) else { return }
+        list.removeAll(where: ids.contains)
+        if pinned { list += ids }
+        let coder = JSONEncoder()
+        coder.outputFormatting = .prettyPrinted
+        try? coder.encode(list).write(to: file, options: .atomic)
     }
 }

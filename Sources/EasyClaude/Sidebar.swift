@@ -8,6 +8,9 @@ protocol SidebarActions: AnyObject {
     func newClaude(in cwd: String?)
     func stopAgent(_ agent: Agent)
     func showPalette()
+    func showReply(_ id: String)
+    func startRename(_ id: String)
+    func rename(_ id: String, to name: String?)
 }
 
 struct Sidebar: View {
@@ -63,7 +66,7 @@ struct Sidebar: View {
             if let e = store.error {
                 Text(e).font(theme.font(11)).foregroundColor(.orange).padding(.horizontal, 18).padding(.bottom, 8)
             }
-            ExtensionsPanel(host: extensions)
+            ExtensionStrip(host: extensions)
             HStack(spacing: 8) {
                 footerButton("Claude", "plus", "New Claude in a folder (⌘N)") { actions?.newClaude(in: nil) }
                 footerButton("Shell", "terminal", "New shell (⌘T)") { actions?.newShell(in: nil) }
@@ -106,12 +109,12 @@ struct Sidebar: View {
     }
 
     private func row(_ pane: Pane, _ title: String, detail: String? = nil, icon: String? = nil,
-                     group: Agent.Group? = nil, buttonIcon: String? = nil, buttonHelp: String = "",
-                     onButton: @escaping () -> Void = {}) -> some View {
-        Row(title: title, detail: detail, icon: icon, group: group,
+                     group: Agent.Group? = nil, asleep: Bool = false, buttonIcon: String? = nil, buttonHelp: String = "",
+                     onReply: (() -> Void)? = nil, onRename: (() -> Void)? = nil, onButton: @escaping () -> Void = {}) -> some View {
+        Row(title: title, detail: detail, icon: icon, group: group, asleep: asleep,
             selected: store.selection == pane, glass: glass,
             buttonIcon: buttonIcon, buttonHelp: buttonHelp,
-            onButton: onButton, onOpen: { actions?.open(pane) })
+            onReply: onReply, onRename: onRename, onButton: onButton, onOpen: { actions?.open(pane) })
     }
 
     @ViewBuilder
@@ -121,10 +124,17 @@ struct Sidebar: View {
             ForEach(list.filter { isShown(.agent($0.key), in: title) }, id: \.key) { a in
                 let pane = Pane.agent(a.key)
                 let isPinned = store.pins.contains(a.key)
-                row(pane, a.title, detail: number(a) ?? (a.cwd == NSHomeDirectory() ? "~" : a.folder), group: a.group,
+                if store.editing == a.key {
+                    NameField(name: a.title) { actions?.rename(a.key, to: $0) }
+                } else {
+                row(pane, a.title, detail: number(a) ?? (a.cwd == NSHomeDirectory() ? "~" : a.folder), group: a.group, asleep: a.isAsleep,
                     buttonIcon: isPinned ? "pin.slash" : "pin", buttonHelp: isPinned ? "Unpin" : "Pin",
+                    onReply: a.group == .needsYou ? { actions?.showReply(a.key) } : nil,
+                    onRename: { actions?.startRename(a.key) },
                     onButton: { store.togglePin(a.key) })
                 .contextMenu {
+                    Button("Reply…") { actions?.showReply(a.key) }
+                    Button("Rename…") { actions?.startRename(a.key) }
                     Button(isPinned ? "Unpin" : "Pin") { store.togglePin(a.key) }
                     if isPinned {
                         Button("Move Up") { store.movePin(a.key, by: -1) }
@@ -140,10 +150,40 @@ struct Sidebar: View {
                     if store.opened.contains(pane) {
                         Button("Detach (keeps running)") { actions?.close(pane) }
                     }
-                    Button("Stop Agent…") { actions?.stopAgent(a) }
+                    if a.pid != nil { Button("Stop Agent…") { actions?.stopAgent(a) } }
+                }
                 }
             }
         }
+    }
+}
+
+/// Edits a name in place. Return saves, Escape or clicking elsewhere cancels.
+private struct NameField: View {
+    @State var name: String
+    let done: (String?) -> Void
+    @State private var finished = false
+    @FocusState private var focused: Bool
+    @ObservedObject private var themes = Themes.shared
+
+    var body: some View {
+        let theme = themes.current
+        TextField("Name", text: $name)
+            .textFieldStyle(.plain)
+            .font(theme.font(13))
+            .focused($focused)
+            .padding(.leading, 32).padding(.trailing, 10)
+            .frame(height: 30)
+            .background(RoundedRectangle(cornerRadius: theme.radius(10), style: .continuous).fill(theme.ink.opacity(0.12)))
+            .onSubmit { finish(name) }
+            .onExitCommand { finish(nil) }
+            .onChange(of: focused) { if !$0 { finish(nil) } }
+            .onAppear { DispatchQueue.main.async { focused = true } }
+    }
+    private func finish(_ name: String?) {
+        guard !finished else { return }
+        finished = true
+        done(name)
     }
 }
 
@@ -186,10 +226,13 @@ private struct Row: View {
     let detail: String?
     let icon: String?
     let group: Agent.Group?
+    let asleep: Bool
     let selected: Bool
     let glass: Namespace.ID
     let buttonIcon: String?
     let buttonHelp: String
+    let onReply: (() -> Void)?
+    let onRename: (() -> Void)?
     let onButton: () -> Void
     let onOpen: () -> Void
     @State private var hover = false
@@ -203,7 +246,7 @@ private struct Row: View {
         HStack(spacing: 7) {
             Group {
                 if let icon { Image(systemName: icon).font(.system(size: 11)).foregroundColor(ink.opacity(theme.faint(0.7))) }
-                if let group { StatusDot(group: group) }
+                if let group { StatusDot(group: group, asleep: asleep) }
             }
             .frame(width: 16, height: 16)
             Text(title)
@@ -213,14 +256,9 @@ private struct Row: View {
                 .layoutPriority(1)
             Spacer(minLength: 6)
             if hover, let buttonIcon {
-                Button(action: onButton) {
-                    Image(systemName: buttonIcon).font(.system(size: 10.5, weight: .medium))
-                        .frame(width: 20, height: 20).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundColor(ink.opacity(theme.faint(0.6)))
-                .help(buttonHelp)
-                .accessibilityLabel(buttonHelp)
+                if let onReply { button("arrowshape.turn.up.left", "Reply without opening", onReply) }
+                if let onRename { button("pencil", "Rename", onRename) }
+                button(buttonIcon, buttonHelp, onButton)
             } else if let detail, detail != title {
                 // Show the folder whole or not at all.
                 ViewThatFits(in: .horizontal) {
@@ -243,5 +281,16 @@ private struct Row: View {
         .onTapGesture(perform: onOpen)
         .onHover { hover = $0 }
         .help(detail.map { "\(title) in \($0)" } ?? title)
+    }
+
+    private func button(_ icon: String, _ help: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 10.5, weight: .medium))
+                .frame(width: 20, height: 20).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundColor(ink.opacity(theme.faint(0.6)))
+        .help(help)
+        .accessibilityLabel(help)
     }
 }

@@ -1,10 +1,20 @@
 #!/usr/bin/osascript -l JavaScript
 // Shows how much of your 5-hour and weekly Claude limits you've used.
-// Reads cswap if it's installed, otherwise ~/.cache/easyclaude/statusline.json (see docs/EXTENSIONS.md).
+// Reads cswap if it's connected, otherwise ~/.cache/easyclaude/statusline.json (see docs/EXTENSIONS.md).
 const app = Application.currentApplication()
 app.includeStandardAdditions = true
 const PATH = 'export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; '
 const sh = cmd => { try { return app.doShellScript(PATH + cmd) } catch (e) { return "" } }
+
+// cswap reads your logins from the keychain, and macOS may ask for your password the first time. So nothing runs until
+// you connect it in the Accounts panel, and it's disconnected if the keychain makes it wait, instead of asking every minute.
+const FLAG = "~/.cache/easyclaude/cswap-connected"
+function fromCswap() {
+  const started = Date.now()
+  const out = sh(`[ -f ${FLAG} ] && cswap list --json`)
+  if (Date.now() - started > 4000 && out.includes("keychain_unavailable")) { sh(`rm -f ${FLAG}`); return null }
+  try { return JSON.parse(out) } catch (e) { return null }
+}
 
 function until(date) {
   const m = Math.max(0, Math.round((date - Date.now()) / 60000))
@@ -13,9 +23,8 @@ function until(date) {
 }
 
 function limits() {
-  const cswap = sh("cswap list --json 2>/dev/null")
-  if (cswap) {
-    const data = JSON.parse(cswap)
+  const data = fromCswap()
+  if (data) {
     const u = (data.accounts.find(a => a.number === data.activeAccountNumber) || {}).usage
     if (u) return [["5 hours", "5h", u.fiveHour], ["Week", "7d", u.sevenDay]]
       .filter(x => x[2]).map(([name, short, w]) => ({ name, short, pct: w.pct, reset: new Date(w.resetsAt) }))
@@ -30,9 +39,11 @@ function limits() {
 
 function run() {
   const l = limits()
+  const top = Math.max(0, ...l.map(x => x.pct)) // whichever limit is closer
   return JSON.stringify({
-    refresh: 60,
+    title: "Usage", icon: "gauge.medium", refresh: 60,
+    ...(l.length ? { value: top, status: `${Math.round(top)}%` } : {}),
     touchBar: l.map(x => `${x.short} ${Math.round(x.pct)}%`).join("  "),
-    items: l.map(x => ({ type: "meter", label: x.name, value: x.pct, detail: until(x.reset) })),
+    items: l.map(x => ({ type: "meter", label: x.name, value: x.pct, detail: `resets in ${until(x.reset)}` })),
   })
 }

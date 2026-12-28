@@ -11,5 +11,5 @@ render() {
   echo "saved assets/$2.png"
 }
 render hero hero 800 & render search search 602 & render usage usage 400 & render wheel wheel 620 & wait
-render themes themes 1010
+render themes themes 1010 & render reply reply 763 & wait
 render alert touchbar-alert 260 & render agents touchbar-agents 260 & render keys touchbar-keys 260 & wait

@@ -1,0 +1,65 @@
+#!/usr/bin/perl
+# Uncommitted changes in the session you're looking at.
+use strict; use warnings; use JSON::PP; use File::Basename; use Unicode::Normalize 'NFC';
+$ENV{GIT_OPTIONAL_LOCKS} = 0;    # never get in the way of git commands the agent runs
+$ENV{GIT_LITERAL_PATHSPECS} = 1; # file names are names, not patterns
+my ($mode, $page) = (@ARGV, '', '');
+
+sub git { open(my $h, '-|', 'git', '-C', @_) or return ''; local $/; my $out = <$h>; close $h; $out // '' }
+sub finish { print JSON::PP->new->ascii->encode({ session => JSON::PP::true, @_ }); exit }
+sub text { my $s = shift; utf8::decode($s); $s }
+
+open STDERR, '>', '/dev/null';
+my $folder = $ENV{EASYCLAUDE_FOLDER} || '';
+# Agents often start in one folder and work in another, so look up where this one is now.
+if (my $id = $ENV{EASYCLAUDE_AGENT}) {
+  my $config = $ENV{CLAUDE_CONFIG_DIR} || "$ENV{HOME}/.claude";
+  my $state = eval { open my $h, '<', "$config/jobs/$id/state.json" or die; local $/; decode_json(<$h>) } || {};
+  if (open my $h, '<', $state->{linkScanPath} // '') {
+    seek $h, -2_000_000, 2 if -s $h > 2_000_000;
+    local $/; my $log = <$h>;
+    my $now; $now = $1 while $log =~ /"cwd":"([^"\\]+)"/g;
+    $folder = $now if defined $now && -d $now;
+  }
+}
+finish() if $folder eq '';
+chomp(my $root = git($folder, 'rev-parse', '--show-toplevel'));
+finish() if $root eq '' || $root eq $ENV{HOME};
+
+my @files = map { [substr($_, 0, 2), substr($_, 3)] } split /\0/, git($root, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all');
+my @about = (title => 'Changes', icon => 'plus.forwardslash.minus', lazy => JSON::PP::true, refresh => $mode ? 5 : 30);
+finish(@about, status => @files ? scalar @files . '' : undef) if $mode ne 'panel';
+
+if ($page ne '') { # one file
+  # macOS changes how accents are written when it passes them on.
+  my ($file) = grep { NFC(text($_->[1])) eq NFC(text($page)) } @files;
+  finish(items => [{ label => 'This file has no changes any more.' }]) unless $file;
+  $page = $file->[1];
+  my ($diff, $path) = ('', "$root/$page");
+  if ($file->[0] ne '??') {
+    $diff = git($root, 'diff', 'HEAD', '--no-color', '--no-ext-diff', '--no-textconv', '--', $page);
+    $diff =~ s/\A.*?^(?=@@|Binary)//ms; chomp $diff;
+  } elsif (-f $path && !-l $path && open my $h, '<', $path) { # new, so all of it
+    read $h, $diff, 300_000;
+    $diff = $diff =~ /\0/ ? 'Binary file' : join "\n", map { "+$_" } split /\n/, $diff;
+  }
+  finish(refresh => 5, items => [{ type => 'code', language => 'diff', text => text(substr $diff, 0, 300_000) }]);
+}
+
+my %count = map { my @f = split /\t/, $_, 3; @f == 3 ? ($f[2] => $f[0] eq '-' ? 'binary' : "+$f[0]  -$f[1]") : () }
+  split /\0/, git($root, 'diff', 'HEAD', '--numstat', '-z', '--no-renames', '--no-ext-diff');
+chomp(my $branch = git($root, 'branch', '--show-current'));
+my @rows = map {
+  my ($state, $name) = @$_;
+  my $new = $state =~ /\?|A/; my $gone = $state =~ /D/;
+  my $dir = dirname($name);
+  { type => 'row', label => text(basename $name), $dir ne '.' ? (note => text($dir)) : (),
+    icon => $new ? 'plus.circle' : $gone ? 'minus.circle' : 'pencil.circle', color => $new ? 'green' : $gone ? 'red' : 'orange',
+    detail => $new ? 'new' : $gone ? 'deleted' : $count{$name}, page => text($name) }
+} @files > 500 ? @files[0 .. 499] : @files;
+push @rows, { label => (@files - 500) . ' more files' } if @files > 500;
+finish(@about,
+  items => [{ type => 'heading', label => text(basename $root) . ($branch ? "  \x{b7}  " . text($branch) : '') },
+            @rows ? @rows : { label => 'No changes. Everything is committed.' }],
+  footer => [@files && $ENV{EASYCLAUDE_AGENT} ? { type => 'buttons', options => [
+    { title => 'Ask Claude to Commit', send => 'Commit your changes with a clear message.' }] } : ()]);

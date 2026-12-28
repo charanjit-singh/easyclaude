@@ -321,7 +321,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     }
 
     private func render() {
-        let list = store.ordered
+        let list = store.ordered.filter { !$0.isAsleep }
         let waitingIDs = Set(list.filter { $0.group == .needsYou }.map(\.key))
         if let alertID, !waitingIDs.contains(alertID) { clearAlert() }
         // Alert only for agents that start waiting while we watch, not the ones waiting at launch.

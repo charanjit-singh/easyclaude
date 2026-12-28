@@ -31,7 +31,7 @@ or **[download the app](https://github.com/charanjit-singh/easyclaude/releases/l
 
 <br>
 
-<img src="assets/hero.png" width="100%" alt="EasyClaude window with an agent sidebar, and the Touch Bar showing one button per agent">
+<img src="assets/hero.png" width="100%" alt="EasyClaude with agents on the left, a session in the middle and its changed files on the right, above a Touch Bar with one button per agent">
 
 <sub>Screenshots use invented demo agents.</sub>
 
@@ -87,7 +87,18 @@ Orange needs you, blue is working, green is done. **Next** walks you through eve
 
 <img src="assets/search.png" width="100%" alt="Search window listing agents and commands with their shortcuts">
 
-### Make it yours
+### Answer without opening
+
+Press **⌘R** to go through every agent that's waiting. You see its question, pick an answer or type your own, and the next one appears. Claude's suggested reply is one press of **Tab** away. If you left a half-typed message in a session, EasyClaude leaves it alone and tells you.
+
+<img src="assets/reply.png" width="100%" alt="A card with an agent's question, three numbered answers and a field to type a reply">
+
+## A panel for everything else
+
+Small icons at the foot of the sidebar open a panel on the right: the files a session changed, your limits, your accounts, a
+timer. Each is an [extension](docs/EXTENSIONS.md), a script that prints what to show, so you can add your own.
+
+## Make it yours
 
 ![EasyClaude in six themes: Windows 95, Windows XP, Synthwave, Hacker, Cosy Night and Bubblegum](assets/themes.png)
 
@@ -102,9 +113,9 @@ steps when it's working or done. [Make it yours](docs/EXTENSIONS.md#the-quick-wh
 
 ### See your limits before you hit them
 
-Your 5-hour and weekly usage, when each resets, and which account you're on.
+Your 5-hour and weekly usage, and when each resets. A ring at the foot of the sidebar shows the one that's closer.
 
-<img src="assets/usage.png" width="100%" alt="Usage meters: 5 hours at 42%, week at 71%, and the current account">
+<img src="assets/usage.png" width="100%" alt="Usage panel: 5 hours at 42%, week at 71%">
 
 ### Answer without hunting for keys
 
@@ -129,9 +140,11 @@ cheers when an agent finishes. Touch the bar to get your buttons back, or turn i
 | **Agents that outlive the window** | Close a pane or quit the app and background agents keep running |
 | **Shells too** | Open a terminal or a new Claude in any project folder |
 | **Usage at a glance** | Your 5-hour and weekly limits, in the sidebar and on the Touch Bar |
+| **Rename** | Click the pencil beside an agent. It renames the real Claude session |
 | **Several accounts** | Add and switch Claude accounts with [cswap](https://pypi.org/project/claude-swap/), if you use it |
+| **Changes** | The files a session has changed, and what changed in each |
 | **Pomodoro** | 25 minutes of focus, then a 5 minute break |
-| **Extensions** | Add your own meters and menus with [a small script](docs/EXTENSIONS.md) |
+| **Extensions** | Draw your own panel with [a small script](docs/EXTENSIONS.md): lists, buttons, charts, diffs and more |
 | **Full-width Touch Bar** | Uses the whole strip, and dims when you're not using it |
 
 No Touch Bar? The sidebar, shortcuts and Dock badge work on any Mac.
@@ -143,6 +156,7 @@ No Touch Bar? The sidebar, shortcuts and Dock badge work on any Mac.
 | Hold <kbd>⌥</kbd> | Quick wheel, in a Claude session |
 | <kbd>⌘</kbd> <kbd>K</kbd> | Search agents and commands |
 | <kbd>⌘</kbd> <kbd>J</kbd> | Next agent that needs you |
+| <kbd>⌘</kbd> <kbd>R</kbd> | Reply to everyone who's waiting, one at a time |
 | <kbd>⌘</kbd> <kbd>1</kbd> to <kbd>9</kbd> | Go to that agent. Hold <kbd>⌘</kbd> to see the numbers |
 | <kbd>⌘</kbd> <kbd>[</kbd> and <kbd>⌘</kbd> <kbd>]</kbd> | Previous and next in the sidebar |
 | <kbd>⌘</kbd> <kbd>0</kbd> | Agent view |
@@ -151,6 +165,7 @@ No Touch Bar? The sidebar, shortcuts and Dock badge work on any Mac.
 | <kbd>⌘</kbd> <kbd>T</kbd> | New shell |
 | <kbd>⌘</kbd> <kbd>W</kbd> | Detach from an agent, or kill a terminal |
 | <kbd>⌘</kbd> <kbd>B</kbd> | Show or hide the sidebar |
+| <kbd>⌘</kbd> <kbd>I</kbd> | Show or hide the panel |
 | <kbd>⇧</kbd> <kbd>return</kbd> | New line in Claude's prompt |
 
 ## Permission prompts
@@ -161,11 +176,11 @@ where you trust the project, because Claude will then run commands and edit file
 
 ## How it works
 
-About three thousand lines of Swift, with [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) as the terminal.
+About 4500 lines of Swift, with [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) as the terminal.
 
 - The sidebar reads `claude agents --json` every few seconds.
 - Opening an agent runs `claude attach <id>`, so closing the pane only detaches.
-- EasyClaude itself has no accounts, analytics or network requests. Claude Code and any extensions you add may connect on their own.
+- EasyClaude itself has no accounts, analytics or network requests. Claude Code, cswap and any extensions you add may connect on their own.
 - Covering the full Touch Bar relies on a private macOS call. If Apple removes it, the app uses the normal, narrower area.
 
 **Brightness and volume buttons missing after a crash?** Run `killall ControlStrip`, then switch to EasyClaude and back.

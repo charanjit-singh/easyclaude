@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 
 /// Keeps the visible terminal filling the pane, so Claude always learns its real width.
 final class PaneView: NSView {
+    private var lastSize = NSSize.zero
     var terminalFrame: NSRect {
         // The window's content runs under the title bar, so start below it.
         let top = max(safeAreaInsets.top, 6)
@@ -23,7 +24,10 @@ final class PaneView: NSView {
     }
     /// Told where the session's screen is, in window coordinates.
     var moved: ((NSRect) -> Void)?
+    /// Told when the room for a terminal changes.
+    var resized: (() -> Void)?
     private func fit() {
+        defer { if terminalFrame.size != lastSize { lastSize = terminalFrame.size; resized?() } }
         for v in subviews {
             let f = v is LocalProcessTerminalView ? terminalFrame : v is ScanlinesView ? screenFrame : bounds
             if v.frame != f { v.frame = f }
@@ -77,6 +81,7 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     private let retroButtons = NSTitlebarAccessoryViewController()
     private var bag = Set<AnyCancellable>()
     private var sidebarPane: NSSplitViewItem?
+    private var panelPane: NSSplitViewItem?
     private var terminals: [Pane: LocalProcessTerminalView] = [:]
     private var fontSize = UserDefaults.standard.object(forKey: "fontSize") as? Double ?? 13
     private lazy var bar = TouchBarController(
@@ -90,6 +95,18 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
                               backing: .buffered, defer: false)
         super.init(window: window)
         extensions.openTerminal = { [weak self] in self?.runInTerminal($0, $1) }
+        extensions.send = { [weak self] text in
+            // Only to Claude: a shell would run the message as a command.
+            guard let self, case .agent = self.store.selection, let term = self.terminals[self.store.selection] else { return NSSound.beep() }
+            self.say(text, to: term)
+        }
+        extensions.session = { [weak store] in
+            switch store?.selection {
+            case .agent(let id): ["EASYCLAUDE_AGENT": id, "EASYCLAUDE_FOLDER": store?.agent(id)?.cwd ?? ""]
+            case .local(let id): ["EASYCLAUDE_FOLDER": store?.locals.first { $0.id == id }?.cwd ?? ""]
+            default: [:]
+            }
+        }
         window.title = "EasyClaude"
         window.appearance = NSAppearance(named: .darkAqua)
         window.minSize = NSSize(width: 640, height: 360)
@@ -112,11 +129,23 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         let mainVC = NSViewController()
         mainVC.view = content
         let main = NSSplitViewItem(viewController: mainVC)
-        main.minimumThickness = 400
+        main.minimumThickness = 360
         split.addSplitViewItem(side)
         split.addSplitViewItem(main)
-        split.splitView.autosaveName = "EasyClaudeSplit"
+        let panel = NSSplitViewItem(viewController: NSHostingController(rootView: SidePanel(host: extensions)))
+        panel.minimumThickness = 240
+        panel.maximumThickness = 720
+        panel.holdingPriority = .init(255)
+        panel.canCollapse = true
+        split.addSplitViewItem(panel)
+        panelPane = panel
+        split.splitView.autosaveName = "EasyClaudePanes"
         backdrop.autoresizingMask = [.width, .height]
+        content.resized = { [weak self] in
+            // Once the size settles, not for every step of a drag.
+            self?.fitTimer?.invalidate()
+            self?.fitTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { _ in self?.fitHidden() }
+        }
         backdrop.frame = split.view.bounds
         split.view.addSubview(backdrop, positioned: .below, relativeTo: nil)
         side.canCollapse = true
@@ -128,11 +157,18 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         window.toolbar = toolbar
         window.toolbarStyle = .unifiedCompact
         window.setContentSize(NSSize(width: 1240, height: 780))
-        if UserDefaults.standard.object(forKey: "NSSplitView Subview Frames EasyClaudeSplit") == nil {
+        if UserDefaults.standard.object(forKey: "NSSplitView Subview Frames EasyClaudePanes") == nil {
             splitView.setPosition(250, ofDividerAt: 0)
+            splitView.setPosition(1240 - 320, ofDividerAt: 1)
         }
         window.center()
         window.setFrameAutosaveName("EasyClaudeMain")
+
+        extensions.$open.map { $0 != nil }.removeDuplicates().sink { [weak self] open in
+            self?.panelPane?.isCollapsed = !open
+            self?.window?.layoutIfNeeded()
+            if !open { self?.focusTerminal() }
+        }.store(in: &bag)
 
         content.moved = { [weak self] in self?.backdrop.session = $0 }
         content.addSubview(scanlines)
@@ -215,6 +251,11 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         item.action = #selector(flipSidebar)
         return item
     }
+    func startRename(_ id: String) {
+        sidebarPane?.isCollapsed = false
+        store.editing = id
+    }
+    @objc func flipPanel(_ s: Any?) { extensions.toggle(panel: nil) }
     @objc func flipSidebar(_ s: Any?) {
         // Not animated: every frame would resize the terminal and make Claude redraw.
         sidebarPane?.isCollapsed.toggle()
@@ -226,7 +267,10 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     func windowDidExitFullScreen(_ n: Notification) { window?.toolbar?.isVisible = true }
 
     override func makeTouchBar() -> NSTouchBar? { bar.fallbackBar }
-    func appBecameActive() { bar.appBecameActive() }
+    func appBecameActive() {
+        bar.appBecameActive()
+        checkFit()
+    }
     func appResignedActive() {
         bar.appResignedActive()
         wheel.close()
@@ -271,16 +315,54 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     }
 
     private func show(_ pane: Pane) {
+        dismissOverlay()
         guard let term = terminals[pane] else { return }
         if term.superview !== content {
             content.subviews.filter { $0 is LocalProcessTerminalView }.forEach { $0.removeFromSuperview() }
             term.frame = content.terminalFrame
             content.addSubview(term, positioned: .below, relativeTo: scanlines)
         }
+        defer { checkFit() }
         window?.makeFirstResponder(term)
+        let moved = store.selection != pane
         store.selection = pane
+        if moved { extensions.sessionChanged() }
         updateTitle()
     }
+
+    // MARK: Size
+
+    /// Claude draws a session at one size, even when it's open in two places. So everything of ours stays
+    /// the same size, or the prompt could end up cut off or floating above empty rows.
+    private func fitHidden() {
+        let size = content.terminalFrame.size
+        for t in Array(terminals.values) + hidden.allObjects where t.superview == nil && t.frame.size != size { t.setFrameSize(size) }
+    }
+
+    /// Something else, like another terminal window, can still leave a session at the wrong size. The one in front wins.
+    private func checkFit() {
+        guard case .agent = store.selection, let term = terminals[store.selection] else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self, weak term] in
+            guard let self, let term, term.superview === self.content, let size = term.terminalInputStateSnapshot()?.dimensions else { return }
+            let rows = term.visibleRowsText(0..<500).map { $0.trimmingCharacters(in: .whitespaces) }
+            guard let last = rows.lastIndex(where: { !$0.isEmpty }) else { return }
+            let rule = rows.filter { $0.hasPrefix("──") }.map(\.count).max() ?? 0
+            if size.rows - 1 - last > 1 || rule < size.cols - 2 { self.redraw(term) }
+        }
+    }
+
+    /// Asks Claude to draw everything again, by changing the size for a moment.
+    private func redraw(_ term: LocalProcessTerminalView) {
+        let size = term.frame.size
+        term.setFrameSize(NSSize(width: size.width, height: size.height - 40))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self, weak term] in
+            guard let self, let term else { return }
+            term.setFrameSize(self.content.terminalFrame.size)
+        }
+    }
+    @objc func redrawSession(_ s: Any?) { if let t = terminals[store.selection] { redraw(t) } }
+
+    func focusTerminal() { if let term = terminals[store.selection] { window?.makeFirstResponder(term) } }
 
     private func updateTitle() {
         switch store.selection {
@@ -301,11 +383,15 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         term.optionAsMetaKey = true
         terminals[pane] = term
         store.opened.insert(pane)
+        start(term, command, arg: arg, extra: extra, cwd: cwd, login: login)
+    }
 
+    private func start(_ term: LocalProcessTerminalView, _ command: String?, arg: String = "", extra: [String] = [], cwd: String?,
+                       login: Bool, pauseOnError: Bool = true) {
         var dir = cwd ?? NSHomeDirectory()
         if !FileManager.default.fileExists(atPath: dir) { dir = NSHomeDirectory() }
         let args = command.map {
-            [login ? "-lic" : "-fc", "\($0) || { print; read -sk '?Exited with an error. Press any key to close.' }", "zsh", arg, Store.claudePath] + extra
+            [login ? "-lic" : "-fc", $0 + (pauseOnError ? " || { print; read -sk '?Exited with an error. Press any key to close.' }" : ""), "zsh", arg, Store.claudePath] + extra
         } ?? ["-li"]
         term.startProcess(executable: "/bin/zsh", args: args,
                           environment: Store.environment.map { "\($0.key)=\($0.value)" },
@@ -423,7 +509,7 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     }
 
     private func wheelContent() -> WheelContent? {
-        guard palette == nil, let term = terminals[store.selection], let config = extensions.wheel?.config else { return nil }
+        guard palette == nil, overlay == nil, let term = terminals[store.selection], let config = extensions.wheel?.config else { return nil }
         // Just the visible rows: the whole scrollback can be long, and this runs as the wheel opens.
         let text = term.visibleRowsText(0..<500).joined(separator: "\n"), answers = Question.answers(in: text)
         var group = Agent.Group.done, name = "Claude"
@@ -478,9 +564,16 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     // MARK: Search
 
     private var palette: (view: NSView, model: PaletteModel)?
+    /// Connections used for replies and renames.
+    private let hidden = NSHashTable<LocalProcessTerminalView>.weakObjects()
+    private var fitTimer: Timer?
+    private(set) var overlay: (view: NSView, owner: AnyObject, closed: () -> Void, key: (NSEvent) -> Bool)?
+    /// Agents already dealt with in this round of replies.
+    var replied = Set<String>()
 
     func showPalette() {
         guard palette == nil, let root = window?.contentView else { return dismissPalette() }
+        dismissOverlay()
         let model = PaletteModel(items: paletteItems())
         let view = NSHostingView(rootView: PaletteView(
             model: model,
@@ -492,7 +585,48 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         palette = (view, model)
     }
 
+    // MARK: Cards
+
+    /// Shows a card over the window. `key` gets key presses first, and `closed` runs however it goes away.
+    func present<V: View>(_ view: V, owner: AnyObject, closed: @escaping () -> Void, key: @escaping (NSEvent) -> Bool) {
+        guard let root = window?.contentView else { return closed() }
+        dismissPalette()
+        dismissOverlay()
+        wheel.close()
+        let host = NSHostingView(rootView: view)
+        host.frame = root.bounds
+        host.autoresizingMask = [.width, .height]
+        root.addSubview(host)
+        overlay = (host, owner, closed, key)
+    }
+
+    func dismissOverlay() {
+        guard let o = overlay else { return }
+        overlay = nil
+        o.view.removeFromSuperview()
+        o.closed()
+        if let term = terminals[store.selection] { window?.makeFirstResponder(term) }
+    }
+
+    func overlayKey(_ e: NSEvent) -> Bool {
+        guard let o = overlay, e.window === window else { return false }
+        if (window?.firstResponder as? NSTextView)?.hasMarkedText() == true { return false }
+        if e.keyCode == 53 { dismissOverlay(); return true }
+        return o.key(e)
+    }
+
+    /// Attached to an agent but never shown, for reading its prompt and replying.
+    func hiddenTerminal(attachedTo a: Agent) -> LocalProcessTerminalView {
+        let term = LocalProcessTerminalView(frame: content.terminalFrame)
+        // The same font, so it also has the same number of rows and columns (see fitHidden).
+        style(term, Themes.shared.current)
+        hidden.add(term)
+        start(term, "\"$2\" attach \"$1\"", arg: a.key, cwd: a.cwd, login: false, pauseOnError: false)
+        return term
+    }
+
     private func dismissPalette() {
+        guard palette != nil else { return }
         palette?.view.removeFromSuperview()
         palette = nil
         if let term = terminals[store.selection] { window?.makeFirstResponder(term) }
@@ -534,6 +668,10 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
             items.append(PaletteItem(id: title, title: title, icon: icon, shortcut: key, run: run))
         }
         command("Next Needing You", "bell", "⌘J") { [weak self] in self?.goNext(nil) }
+        command("Reply to Waiting Agents", "arrowshape.turn.up.left", "⌘R") { [weak self] in self?.replyToWaiting(nil) }
+        if case .agent(let id) = store.selection, let a = store.agent(id) {
+            command("Rename \(a.title)", "pencil", "") { [weak self] in self?.startRename(id) }
+        }
         command("Agent View", "square.grid.2x2", "⌘0") { [weak self] in self?.open(.home) }
         command("New Claude…", "plus", "⌘N") { [weak self] in self?.newClaude(in: nil) }
         command("New Shell", "terminal", "⌘T") { [weak self] in self?.newShell(in: nil) }
@@ -545,14 +683,18 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
             }
         }
         command("Toggle Sidebar", "sidebar.left", "⌘B") { [weak self] in self?.flipSidebar(nil) }
+        command("Toggle Panel", "sidebar.right", "⌘I") { [weak self] in self?.flipPanel(nil) }
         for t in Themes.shared.all where t.id != Themes.shared.current.id {
             items.append(PaletteItem(id: "theme/\(t.id)", title: t.name, detail: "Theme", icon: "paintpalette", whenTyped: true,
                                      run: { Themes.shared.select(t.id) }))
         }
         items.append(PaletteItem(id: "theme/picture", title: "Use a Picture as Background…", detail: "Theme", icon: "photo", whenTyped: true,
                                  run: { [weak self] in self?.usePicture(nil) }))
-        for e in extensions.enabled {
-            for option in (extensions.output[e.id]?.items ?? []).flatMap({ $0.options ?? [] }).flatMap(\.choices)
+        for e in extensions.visible {
+            command("Show \(extensions.title(e))", extensions.output[e.id]?.icon ?? "puzzlepiece.extension", "") { [weak self] in
+                if self?.extensions.open != e.id { self?.extensions.toggle(panel: e.id) }
+            }
+            for option in (extensions.output[e.id]?.items ?? []).flatMap(\.choices)
             where option.active != true {
                 items.append(PaletteItem(id: "\(e.id)/\(option.title)", title: option.title, detail: e.id, icon: "puzzlepiece.extension",
                                          run: { [weak self] in self?.extensions.perform(option, in: e) }))
@@ -655,7 +797,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Shift-Return: newline in Claude's prompt instead of submit.
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
             guard let self else { return e }
-            if self.main.paletteKey(e) || self.main.wheel.handleKey(e) { return nil }
+            if self.main.paletteKey(e) || self.main.overlayKey(e) || self.main.wheel.handleKey(e) { return nil }
             guard e.keyCode == 36,
                   e.modifierFlags.intersection(.deviceIndependentFlagsMask) == .shift,
                   self.main.window?.firstResponder is TerminalView else { return e }
@@ -721,6 +863,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let view = menu("View")
         add(view, "Toggle Sidebar", #selector(MainController.flipSidebar), "b", target: main)
+        add(view, "Toggle Panel", #selector(MainController.flipPanel), "i", target: main)
+        add(view, "Redraw Session", #selector(MainController.redrawSession), "", target: main)
         add(view, "Bigger", #selector(MainController.bigger), "=", target: main)
         add(view, "Smaller", #selector(MainController.smaller), "-", target: main)
         view.addItem(.separator())
@@ -735,6 +879,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(agents, "Next", #selector(MainController.goForward), "]", target: main)
         add(agents, "Agent View", #selector(MainController.goHome), "0", target: main)
         add(agents, "Next Needing You", #selector(MainController.goNext), "j", target: main)
+        add(agents, "Reply to Waiting Agents", #selector(MainController.replyToWaiting), "r", target: main)
         add(agents, "Pin or Unpin", #selector(MainController.togglePin), "d", target: main)
         agents.addItem(.separator())
         add(agents, "Skip Permission Prompts", #selector(MainController.toggleSkipPermissions), "", target: main)

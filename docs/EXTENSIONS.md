@@ -1,7 +1,7 @@
 # Extensions
 
-An extension is a script that prints JSON. EasyClaude runs it every minute and shows the result at the bottom of the
-sidebar.
+An extension is a script that prints JSON. It gets an icon at the bottom of the sidebar, and EasyClaude draws what it
+prints in the panel on the right, in your theme.
 
 ## Make one
 
@@ -11,62 +11,79 @@ sidebar.
    ```sh
    #!/bin/bash
    used=$(df -k / | awk 'NR==2 {printf "%.0f", ($2-$4)*100/$2}')
-   echo "{\"items\": [{\"type\": \"meter\", \"label\": \"Disk\", \"value\": $used}]}"
+   echo "{\"icon\": \"internaldrive\", \"status\": \"$used%\",
+     \"items\": [{\"type\": \"meter\", \"label\": \"Disk\", \"value\": $used}]}"
    ```
 
 3. Run `chmod +x ~/.config/easyclaude/extensions/disk`.
 4. Choose **Extensions > Reload Extensions**.
 
-You now have a disk space meter. Any language works, as long as the file can be run.
+Click the new icon to open it. Any language works, as long as the file can be run.
 
-## What you can show
+Two examples to copy from: [`gallery`](examples/gallery) shows every block, and [`notes`](examples/notes) is a small
+to-do list for each session.
 
-```json
-{
-  "touchBar": "71%",
-  "items": [
-    { "type": "text", "label": "Branch", "detail": "main" },
-    { "type": "meter", "label": "Disk", "value": 71 },
-    { "type": "menu", "label": "Server", "options": [
-      { "title": "Restart", "action": "restart", "confirm": "Restart the server?" },
-      { "title": "Show Logs", "terminal": ["tail", "-f", "/tmp/server.log"] }
-    ] }
-  ]
-}
-```
+## What you can print
 
-- **`action`** runs your script again as `disk action restart`.
-- **`terminal`** runs a command in a new terminal pane.
-- **`confirm`** asks before doing either.
+| Key | Meaning |
+|---|---|
+| `title`, `icon` | Its name, and any [SF Symbol](https://developer.apple.com/sf-symbols/) |
+| `status` | A few characters beside the icon, such as `71%` |
+| `value` | 0 to 100. Replaces the icon with a ring |
+| `items` | The blocks to show in the panel. Without any, the extension is hidden |
+| `footer` | Blocks that stay at the bottom of the panel |
+| `touchBar` | Short text for the Touch Bar. All extensions share about 32 characters |
+| `refresh` | Seconds between runs. Default 60, minimum 5 |
 
-Everything in a menu also shows up in <kbd>⌘</kbd> <kbd>K</kbd> search.
+## Blocks
 
-<details>
-<summary>All the options</summary>
-
-| Where | Key | Meaning |
+| `type` | Shows | Uses |
 |---|---|---|
-| Top level | `touchBar` | Short text for the Touch Bar. All extensions share about 32 characters |
-| Top level | `refresh` | Seconds between runs. Default 60, minimum 5 |
-| Top level | `settings` | `true` adds **Edit … Settings** to the menu, which runs your script as `action settings` |
-| Item | `detail` | Text on the right |
-| Menu | `value` | 0 to 100. Adds a progress bar under it |
-| Menu option | `detail` | Extra text after the title |
-| Menu option | `active` | `true` adds a tick |
-| Menu option | `disabled` | `true` greys it out |
-| Menu option | `options` | Makes it a submenu |
-| Menu option | `"title": "-"` | A dividing line |
+| `text` or `row` | A line, with text on the right and a smaller line below | `label`, `detail`, `note`, `icon`, `color` |
+| `heading`, `divider` | A small title, or a line | `label` |
+| `markdown` | A paragraph with bold, links and so on | `text` |
+| `list` | Choices, with a tick beside the active one | `options` |
+| `buttons` | Buttons side by side. `"active": true` makes one stand out | `options` |
+| `menu` | A pop-up menu | `label`, `detail`, `options`, `value` for a bar |
+| `input` | A text field | `label`, `action` |
+| `toggle` | A switch | `label`, `active`, `action` |
+| `meter` | A progress bar | `label`, `value`, `detail` |
+| `chart` | Small bars | `label`, `values`, `detail`, `color` |
+| `code` | Code, or a coloured diff with `"language": "diff"` | `text` |
+| `image` | A picture on this Mac | `path`, `label` |
+| `group` | Blocks that fold away | `label`, `items`, `collapsed` |
 
-An empty `items` list hides the extension. A run that takes over 20 seconds or prints invalid JSON shows an error in the
-sidebar.
+Colours are `red`, `orange`, `yellow`, `green`, `blue`, `purple`, `pink`, `gray`, or a code like `#ff8800`.
 
-</details>
+## What a click does
+
+Add one of these to a `row`, or to anything in `options`, where the text goes in `title`:
+
+- **`action`** runs your script again as `disk action <name>`. An `input` adds what was typed, and a `toggle` adds `on` or
+  `off`. If something goes wrong, print why and exit with 1.
+- **`page`** opens another page in the panel, with a back button. Your script runs as `disk panel <page>` and prints its
+  `items`.
+- **`terminal`** runs a command in a new terminal, such as `["tail", "-f", "/tmp/server.log"]`.
+- **`send`** types a message to the session you're looking at and submits it.
+
+Add **`confirm`** with a question to ask first. Options can also have `detail`, `icon`, `disabled`, and `options` of their own
+for a submenu. `{"title": "-"}` is a dividing line. Options also show up in <kbd>⌘</kbd> <kbd>K</kbd> search.
+
+## Know the session
+
+Set `"session": true` and your script runs again whenever you switch sessions. `$EASYCLAUDE_AGENT` is the session's id and
+`$EASYCLAUDE_FOLDER` the folder it started in. Both are empty in agent view.
+
+## Slow scripts
+
+Set `"lazy": true` and print only the title, icon and status. EasyClaude then runs `disk panel` for the `items`, and only
+while the panel is open. A run that takes over 20 seconds is stopped.
 
 Extensions run as you, with no sandbox, so read one before you install it.
 
 ## Built in
 
-**`usage`** shows your 5-hour and weekly limits. It reads them from cswap. Without cswap, add this near the top of your
+**`usage`** shows your 5-hour and weekly limits. It reads them from cswap once you've connected it. Without cswap, add this near the top of your
 [status line](https://code.claude.com/docs/en/statusline) script, in place of `input=$(cat)`:
 
 ```sh
@@ -74,11 +91,17 @@ input=$(cat)
 mkdir -p ~/.cache/easyclaude && printf '%s' "$input" > ~/.cache/easyclaude/statusline.json
 ```
 
-**`cswap`** switches and adds Claude accounts. It appears once [cswap](https://pypi.org/project/claude-swap/) is installed.
+**`cswap`** switches and adds Claude accounts. It appears once [cswap](https://pypi.org/project/claude-swap/) is installed, and does
+nothing until you click **Connect cswap**. macOS may then ask for your password, because cswap reads the logins Claude saved in
+your keychain. Choose **Always Allow** so it only asks once.
+
+**`changes`** lists the uncommitted files where the session is working. Click one to see what changed, or ask Claude to commit.
 
 **`pomodoro`** is a timer: 25 minutes of focus, then a 5 minute break, with a bar that runs out. Click it to start or stop.
 
 **`wheel`** is the quick wheel described below.
+
+`settings` set to `true` adds **Edit … Settings** to the menu, which runs your script as `action settings`.
 
 Turn any of them off in the **Extensions** menu. To replace one, add your own with the same name.
 

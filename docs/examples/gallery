@@ -1,0 +1,28 @@
+#!/bin/bash
+# Every kind of block an extension can show. Copy what you need.
+here=$(cd "${0%/*}" && pwd)
+case "$1 $2" in
+  "panel details") echo '{"items":[{"type":"markdown","text":"A page of its own. Use it for **details** that would crowd the first one."},{"type":"code","language":"diff","text":"@@ -1,3 +1,3 @@\n function total(items) {\n-  return items.length\n+  return items.reduce((sum, i) => sum + i.price, 0)\n }"}]}'; exit ;;
+  "action fail") echo "This is how an error looks: print what went wrong, then exit 1."; exit 1 ;;
+  action*) exit ;;
+esac
+cat <<J
+{"title": "Gallery", "icon": "square.grid.2x2", "status": "3", "items": [
+  {"type": "markdown", "text": "Text with **bold**, *italics*, \`code\` and [links](https://example.com)."},
+  {"type": "heading", "label": "Rows"},
+  {"label": "Branch", "detail": "main"},
+  {"type": "row", "label": "Production", "icon": "circle.fill", "color": "green", "detail": "up 12 days", "note": "eu-west-1"},
+  {"type": "row", "label": "Open a page", "icon": "doc.text", "page": "details"},
+  {"type": "list", "options": [
+    {"title": "Work", "detail": "Team", "active": true}, {"title": "Personal", "action": "switch"},
+    {"title": "More", "options": [{"title": "Rename", "action": "x"}, {"title": "-"}, {"title": "Delete", "action": "x", "confirm": "Really delete it?"}]}]},
+  {"type": "heading", "label": "Numbers"},
+  {"type": "meter", "label": "Disk", "value": 74, "detail": "120 GB free"},
+  {"type": "chart", "label": "Requests", "detail": "last hour", "color": "blue", "values": [4, 7, 5, 9, 12, 8, 14, 11, 16, 13, 18, 21, 17, 19]},
+  {"type": "divider"},
+  {"type": "toggle", "label": "Notify me", "active": true, "action": "notify"},
+  {"type": "buttons", "options": [{"title": "Deploy", "icon": "paperplane", "active": true, "action": "deploy"}, {"title": "Fail", "action": "fail"}]},
+  {"type": "group", "label": "Logs", "detail": "2", "collapsed": true, "items": [{"type": "code", "text": "12:01 started\n12:02 ready"}]},
+  {"type": "image", "label": "Picture", "path": "$here/../../assets/icon.png"}],
+ "footer": [{"type": "input", "label": "Type something and press Return", "action": "say"}]}
+J
