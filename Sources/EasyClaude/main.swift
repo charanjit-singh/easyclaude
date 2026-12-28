@@ -918,6 +918,7 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let store = Store()
     private let extensions = ExtensionHost()
+    private var alerts: Alerts?
     private var main: MainController!
     private var accountsTimer: Timer?
     private var bag = Set<AnyCancellable>()
@@ -930,6 +931,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         store.start()
         main.update.start()
         main.openLast()
+        alerts = Alerts(extensions)
         extensions.start()
         store.$agents.receive(on: RunLoop.main).sink { [weak self] _ in
             let n = self?.store.needsYouCount ?? 0

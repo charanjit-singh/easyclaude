@@ -20,8 +20,8 @@ prints in the panel on the right, in your theme.
 
 Click the new icon to open it. Any language works, as long as the file can be run.
 
-Two examples to copy from: [`gallery`](examples/gallery) shows every block, and [`notes`](examples/notes) is a small
-to-do list for each session.
+Three examples to copy from: [`gallery`](examples/gallery) shows every block, [`notes`](examples/notes) is a small
+to-do list for each session, and [`reminders`](examples/reminders) reminds you to drink water, and of anything else you type.
 
 ## What you can print
 
@@ -33,6 +33,7 @@ to-do list for each session.
 | `items` | The blocks to show in the panel. Without any, the extension is hidden |
 | `footer` | Blocks that stay at the bottom of the panel |
 | `touchBar` | Short text for the Touch Bar. All extensions share about 32 characters |
+| `alert` | Something to tell you now, even in another app. See [Alerts](#alerts) |
 | `refresh` | Seconds between runs. Default 60, minimum 5 |
 
 ## Blocks
@@ -68,6 +69,27 @@ Add one of these to a `row`, or to anything in `options`, where the text goes in
 
 Add **`confirm`** with a question to ask first. Options can also have `detail`, `icon`, `disabled`, and `options` of their own
 for a submenu. `{"title": "-"}` is a dividing line. Options also show up in <kbd>⌘</kbd> <kbd>K</kbd> search.
+
+## Alerts
+
+Print an `alert` for as long as it's true, and EasyClaude shows it over whatever app you're in:
+
+```json
+"alert": {
+  "id": "water-3", "title": "Time for some water", "text": "3 of 8 glasses so far today",
+  "icon": "drop.fill", "color": "blue", "value": 37, "style": "screen",
+  "buttons": [{ "title": "I Drank It", "action": "drank" }, { "title": "In 10 Min", "action": "later" }],
+  "dismiss": "skip"
+}
+```
+
+- **`id`**: each one is shown once. Use a new `id` to show it again.
+- **`style`**: `card`, a small card in the corner, or `screen` to fill the screen.
+- **`buttons`**: up to three, which work like any other option. **`value`** draws a ring around the icon.
+- **`dismiss`**: an action to run when it's closed with the cross or <kbd>esc</kbd>, which always work.
+
+Alerts wait while you're away from the Mac, and `screen` waits for a pause in your typing. While the microphone is in use,
+such as in a call, `screen` becomes a card. They need EasyClaude to be open.
 
 ## Know the session
 

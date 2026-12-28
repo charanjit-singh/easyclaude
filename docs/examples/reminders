@@ -1,0 +1,120 @@
+#!/usr/bin/perl
+# Reminds you to drink water through the day, and of anything else you type, such as "stretch every 45m".
+use strict; use warnings; use JSON::PP; use POSIX qw(mktime strftime ceil);
+my $file = "$ENV{HOME}/.config/easyclaude/reminders.json";
+my ($now, $true, $false) = (time, JSON::PP::true, JSON::PP::false);
+my $day = strftime '%Y-%m-%d', localtime $now;
+sub at { my ($h, $m, $days) = @_; my @t = localtime $now; mktime(0, $m || 0, $h, $t[3] + ($days || 0), $t[4], $t[5], 0, 0, -1) }
+sub clock { my $s = strftime '%l:%M %p', localtime shift; $s =~ s/^\s+//; $s }
+sub hour { my $h = shift; ($h % 12 || 12) . ($h % 24 < 12 ? ' AM' : ' PM') }
+
+my $s = -f $file ? do { open my $h, '<', $file or die; local $/; decode_json(<$h>) } : undef;
+my $new = !$s;
+$s ||= { screen => 1, from => 9, to => 21, list => [], water => { on => 1, goal => 8, count => 0, day => $day, log => {} } };
+my $w = $s->{water};
+my ($from, $to) = (at($s->{from}), at($s->{to}));
+
+# The glasses still to go, spread over what's left of the day. The last one is an hour before the end.
+sub plan {
+  my $left = $w->{goal} - $w->{count}; return $w->{next} = 0 if $left <= 0;
+  my $gap = ($to - 3600 - $now) / $left; $gap = 2700 if $gap < 2700; $gap = 7200 if $gap > 7200;
+  $w->{next} = int($now + $gap); $w->{next} = $from if $w->{next} < $from;
+}
+if ($w->{day} ne $day) { # a new day starts with a glass
+  $w->{log}{$w->{day}} = $w->{count};
+  ($w->{day}, $w->{count}, $w->{next}) = ($day, 0, $from);
+}
+plan() if $new;
+sub save {
+  delete $w->{log}{$_} for grep { $_ lt strftime('%Y-%m-%d', localtime($now - 30 * 86400)) } keys %{ $w->{log} };
+  system 'mkdir', '-p', "$ENV{HOME}/.config/easyclaude";
+  open my $h, '>', "$file.new" or do { print "Can't save: $!"; exit 1 };
+  print $h JSON::PP->new->utf8->canonical->pretty->encode($s); close $h; rename "$file.new", $file;
+}
+save() if $new;
+
+sub when { # "5pm", "17:30" or "9", whichever comes next
+  my ($h, $m, $half, $days) = @_; $m ||= 0; return if $h > 23 || $m > 59 || ($half && ($h > 12 || !$h));
+  my @h = $half ? ($h % 12 + (lc $half eq 'pm' ? 12 : 0)) : $h && $h <= 12 ? ($h % 12, $h % 12 + 12) : $h;
+  @h = ($h) if $days && !$half; # "tomorrow at 9" is in the morning
+  for my $d ($days ? $days : (0, 1)) { for (@h) { my $t = at($_, $m, $d); return $t if $t > $now } }
+}
+sub add {
+  my $t = shift; $t =~ s/\s+/ /g; $t =~ s/^\s*(please )?(remind me )?(to )?//i;
+  my %r = (id => $now . int rand 1000);
+  my $unit = qr/(m|mins?|minutes?|h|hrs?|hours?)/i; my $time = qr/(\d{1,2})(?:[:.](\d\d))? ?([ap]m)?/i;
+  my $span = sub { my ($n, $u) = @_; ($n || 1) * ($u =~ /^h/i ? 3600 : 60) };
+  if ($t =~ s/ ?\b(?:every ?day|daily)(?: at $time)?\b ?/ /i) { my $x = when($1 // $s->{from}, $2, $3 // (defined $1 ? undef : 'am')); @r{qw(daily next)} = (1, $x) }
+  elsif ($t =~ s/ ?\bevery (\d+)? ?$unit\b ?/ /i) { $r{every} = $span->($1, $2); $r{every} = 300 if $r{every} < 300; $r{next} = $now + $r{every} }
+  elsif ($t =~ s/ ?\bin (\d+|an?) ?$unit\b ?/ /i) { $r{next} = $now + $span->($1 =~ /^a/i ? 1 : $1, $2) }
+  elsif ($t =~ s/ ?\bat $time tomorrow\b ?/ /i || $t =~ s/ ?\btomorrow(?: at $time)?\b ?/ /i) { $r{next} = when($1 // $s->{from}, $2, $3, 1) }
+  elsif ($t =~ s/ ?\bat $time\b ?/ /i) { $r{next} = when($1, $2, $3) }
+  $t =~ s/^(to)? +| +$//g;
+  if (!$r{next} || $t !~ /\S/) { print "Say what and when, like \"stretch every 45m\", \"call Sam at 5pm\", \"stand up in 20m\" or \"vitamins every day at 9am\"."; exit 1 }
+  $r{text} = ucfirst $t; push @{ $s->{list} }, \%r;
+}
+
+if (($ARGV[0] // '') eq 'action') {
+  my ($act, $id) = split / /, $ARGV[1] // ''; my $value = $ARGV[2] // '';
+  my ($r) = grep { defined $id && $_->{id} eq $id } @{ $s->{list} };
+  if ($act eq 'drank') { $w->{count}++; plan() }
+  elsif ($act eq 'undo') { $w->{count}-- if $w->{count}; plan() }
+  elsif ($act eq 'skip') { plan() }
+  elsif ($act eq 'later') { ($r || $w)->{next} = $now + 600 }
+  elsif ($act eq 'goal') { $w->{goal} = $id; plan() }
+  elsif ($act eq 'from' || $act eq 'to') { $s->{$act} = $id; ($from, $to) = (at($s->{from}), at($s->{to})); plan() }
+  elsif ($act eq 'water') { $w->{on} = $value eq 'on' ? 1 : 0; plan() }
+  elsif ($act eq 'screen') { $s->{screen} = $value eq 'on' ? 1 : 0 }
+  elsif ($act eq 'add') { utf8::decode($value); add($value) }
+  elsif ($r && $act eq 'done' && $r->{every}) { $r->{next} = $now + $r->{every} }
+  elsif ($r && $act eq 'done' && $r->{daily}) { my @t = localtime $r->{next}; my $x = at($t[2], $t[1]); $r->{next} = $x > $now ? $x : at($t[2], $t[1], 1) }
+  elsif ($r && ($act eq 'done' || $act eq 'drop')) { $s->{list} = [grep { $_ != $r } @{ $s->{list} }] }
+  save(); exit;
+}
+
+my $awake = $now >= $from && $now < $to;
+my $thirsty = $w->{on} && $w->{next} && $w->{count} < $w->{goal};
+my @coming = sort { $a->{next} <=> $b->{next} } @{ $s->{list} };
+my ($due) = grep { $_->{next} <= $now && ($awake || !$_->{every}) } @coming;
+my $style = $s->{screen} ? 'screen' : 'card';
+my $part = int(100 * $w->{count} / $w->{goal});
+my $alert = $due ? {
+  id => "$due->{id}-$due->{next}", title => $due->{text}, icon => 'bell.fill', color => '#ffb95e', style => $style, dismiss => "done $due->{id}",
+  text => $due->{every} ? 'Every ' . int($due->{every} / 60) . ' minutes' : clock($due->{next}),
+  buttons => [{ title => 'Done', icon => 'checkmark', action => "done $due->{id}" }, { title => 'In 10 Min', action => "later $due->{id}" }],
+} : $thirsty && $awake && $w->{next} <= $now ? {
+  id => "water-$w->{next}", title => 'Time for some water', icon => 'drop.fill', color => '#58c4ff', style => $style, value => $part, dismiss => 'skip',
+  text => $w->{count} ? "$w->{count} of $w->{goal} glasses so far today" : 'Start your day with a glass',
+  buttons => [{ title => 'I Drank It', icon => 'checkmark', action => 'drank' }, { title => 'In 10 Min', action => 'later' }, { title => 'Skip', action => 'skip' }],
+} : undef;
+
+my $refresh = 60;
+for (@coming, $thirsty ? $w : ()) { my $d = $_->{next} - $now; $refresh = $d if $d > 0 && $d < $refresh }
+$refresh = 5 if $refresh < 5;
+my $next = $w->{count} >= $w->{goal} ? 'Done for today' : !$w->{on} ? 'Off' : $now < $from ? 'Starts at ' . hour($s->{from})
+  : $now >= $to || $w->{next} >= $to ? 'No more today' : $w->{next} <= $now ? 'Now' : 'Next at ' . clock($w->{next});
+my @week = map { my $d = strftime '%Y-%m-%d', localtime($now - $_ * 86400); $_ ? ($w->{log}{$d} || 0) : $w->{count} } reverse 0 .. 6;
+print JSON::PP->new->ascii->encode({
+  title => 'Reminders', icon => 'drop', refresh => $refresh,
+  $w->{on} ? (status => "$w->{count}/$w->{goal}") : (),
+  $alert ? (alert => $alert, touchBar => $alert->{title}) : (),
+  items => [
+    { type => 'menu', label => 'Water', detail => "$w->{count} of $w->{goal} glasses", value => $part,
+      options => [{ title => 'Take One Back', action => 'undo', $w->{count} ? () : (disabled => $true) }] },
+    { label => $next },
+    { type => 'buttons', options => [{ title => 'Drank a Glass', icon => 'drop.fill', active => $true, action => 'drank' }] },
+    { type => 'chart', label => 'Last 7 days', values => \@week, color => '#58c4ff' },
+    { type => 'heading', label => 'Other reminders' },
+    @coming ? map { {
+      type => 'menu', label => $_->{text}, detail => $_->{every} ? 'every ' . int($_->{every} / 60) . 'm' : ($_->{daily} ? 'daily ' : $_->{next} >= at(0, 0, 1) ? 'tomorrow ' : '') . clock($_->{next}),
+      options => [{ title => 'Delete', action => "drop $_->{id}" }] } } @coming : { label => 'None yet. Try "stretch every 45m".' },
+    { type => 'input', label => 'Remind me to...', action => 'add' },
+    { type => 'group', label => 'Settings', collapsed => $true, items => [
+      { type => 'toggle', label => 'Water', active => $w->{on} ? $true : $false, action => 'water' },
+      { type => 'toggle', label => 'Fill the screen', active => $s->{screen} ? $true : $false, action => 'screen' },
+      { type => 'menu', label => 'Glasses a day', detail => "$w->{goal}", options => [map { { title => "$_", action => "goal $_", active => $_ == $w->{goal} ? $true : $false } } 4 .. 14] },
+      { type => 'menu', label => 'From', detail => hour($s->{from}), options => [map { { title => hour($_), action => "from $_" } } 5 .. 12] },
+      { type => 'menu', label => 'Until', detail => hour($s->{to}), options => [map { { title => hour($_), action => "to $_" } } 16 .. 23] },
+    ] },
+  ],
+});

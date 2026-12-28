@@ -62,22 +62,37 @@ struct ExtensionOutput: Decodable, Equatable {
         var command: Option {
             Option(title: label, disabled: disabled, action: action, confirm: confirm, terminal: terminal, send: send, page: page)
         }
-        var tint: Color? {
-            switch color {
-            case "red": .red
-            case "orange": .orange
-            case "yellow": .yellow
-            case "green": .green
-            case "blue": .blue
-            case "purple": .purple
-            case "pink": .pink
-            case "gray": .gray
-            default: color.flatMap { Hex($0)?.ui }
-            }
-        }
+        var tint: Color? { ExtensionOutput.tint(color) }
         /// Every menu choice inside, for search.
         var choices: [Option] { (options ?? []).flatMap(\.choices) + (items ?? []).flatMap(\.choices) }
     }
+    /// Something to tell you even while you're in another app. Shown once for each `id`.
+    struct Alert: Decodable, Equatable {
+        let id: String
+        let title: String
+        var text, icon, color: String?
+        /// "card", the default, or "screen".
+        var style: String?
+        /// 0 to 100, as a ring around the icon.
+        var value: Double?
+        var buttons: [Option]?
+        /// An action to run when it's closed without choosing a button.
+        var dismiss: String?
+    }
+    static func tint(_ color: String?) -> Color? {
+        switch color {
+        case "red": .red
+        case "orange": .orange
+        case "yellow": .yellow
+        case "green": .green
+        case "blue": .blue
+        case "purple": .purple
+        case "pink": .pink
+        case "gray": .gray
+        default: color.flatMap { Hex($0)?.ui }
+        }
+    }
+    var alert: Alert?
     /// Its name and SF Symbol in the sidebar and the panel.
     var title: String?
     var icon: String?
@@ -97,7 +112,7 @@ struct ExtensionOutput: Decodable, Equatable {
     /// It's about the session you're looking at, so it runs again whenever you switch.
     var session: Bool?
 
-    private enum CodingKeys: String, CodingKey { case title, icon, status, value, footer, lazy, items, touchBar, refresh, wheel, settings, session }
+    private enum CodingKeys: String, CodingKey { case title, icon, status, value, footer, lazy, items, touchBar, refresh, wheel, settings, session, alert }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         items = try c.decodeIfPresent([Item].self, forKey: .items) ?? []
@@ -112,6 +127,7 @@ struct ExtensionOutput: Decodable, Equatable {
         wheel = try c.decodeIfPresent(WheelConfig.self, forKey: .wheel)
         settings = try c.decodeIfPresent(Bool.self, forKey: .settings)
         session = try c.decodeIfPresent(Bool.self, forKey: .session)
+        alert = try c.decodeIfPresent(Alert.self, forKey: .alert)
     }
 }
 
@@ -281,7 +297,11 @@ final class ExtensionHost: ObservableObject {
         tick()
     }
 
+    /// Shows or hides alerts, whenever something may have changed.
+    var checkAlerts: (() -> Void)?
+
     private func tick() {
+        checkAlerts?()
         for e in enabled where !running.contains(e.id) && Date() >= nextRun[e.id] ?? .distantPast { refresh(e) }
         // Only while you're using the app: nobody sees the panel otherwise.
         if open != nil, NSApp.isActive, Date() >= nextPanel { refreshPanel() }
@@ -312,6 +332,7 @@ final class ExtensionHost: ObservableObject {
                     let text = Self.describe(error)
                     if self.errors[e.id] != text { self.errors[e.id] = text }
                 }
+                self.checkAlerts?()
                 self.nextRun[e.id] = self.stale.remove(e.id) != nil ? nil : Date().addingTimeInterval(wait)
             }
         }
