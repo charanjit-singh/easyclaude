@@ -1,4 +1,5 @@
 import AppKit
+import SwiftTerm
 
 /// Moves one agent to another account. A copy of the conversation is started there first, and the original
 /// is only stopped once that copy is running, so a move that fails changes nothing.
@@ -8,7 +9,7 @@ enum AgentMove {
         case notTrusted, other(String)
         var errorDescription: String? {
             switch self {
-            case .notTrusted: "Claude needs you to approve the folder on that account first."
+            case .notTrusted: "The folder wasn't approved on that account."
             case .other(let why): why
             }
         }
@@ -19,29 +20,36 @@ enum AgentMove {
     /// The folder Claude uses for an agent's account.
     private static func config(_ home: URL?) -> URL { home ?? AgentNote.configFolder }
 
-    /// Returns the id of the agent on its new account. `account` is nil for the main one.
-    static func start(_ agent: Agent, on account: Account?) throws -> (id: String, home: URL?) {
+    struct Plan {
+        /// Continues the conversation on the new account.
+        let command: [String]
+        let cwd: String
+        let home: URL?
+        /// The agents already there.
+        let before: Set<String>
+    }
+
+    /// Copies the conversation over. `account` is nil for the main one.
+    static func prepare(_ agent: Agent, on account: Account?) throws -> Plan {
         let files = FileManager.default, from = config(agent.home)
         guard let data = try? Data(contentsOf: from.appendingPathComponent("jobs/\(agent.key)/state.json")),
               let job = try? JSONDecoder().decode(Job.self, from: data), let session = job.sessionId, UUID(uuidString: session) != nil,
               let cwd = agent.cwd, files.fileExists(atPath: cwd) else { throw Problem.other("Claude's notes about this agent, or its folder, couldn't be found.") }
         guard job.worktreePath == nil else { throw Problem.other("It works in its own git worktree, and those can't be moved yet.") }
 
-        // The first time on an account, cswap makes its folder as Claude starts there.
-        let start: [String], home: URL?
+        var home: URL?
         if let account {
+            // The first time on an account, cswap makes its folder as Claude starts there.
+            if Accounts.home(of: account) == nil { _ = try run(Accounts.command(account) + ["--version"], in: cwd) }
             home = Accounts.home(of: account)
-            start = Accounts.command(account)
-            guard home != nil else { throw Problem.notTrusted }
-        } else {
-            home = nil
-            start = [Store.claudePath]
+            guard home != nil else { throw Problem.other("cswap couldn't set up \(account.name). Try signing in to it again in the Accounts panel.") }
         }
+        let start = account.map(Accounts.command) ?? [Store.claudePath]
 
         let projects = from.appendingPathComponent("projects")
         guard let old = (try? files.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil))?
             .map({ $0.appendingPathComponent(session + ".jsonl") }).first(where: { files.fileExists(atPath: $0.path) })
-        else { throw Problem.other("Its conversation couldn't be found.") }
+        else { throw Problem.other("Its conversation isn't saved yet. Send it a message, then try again.") }
         let folder = config(home).appendingPathComponent("projects/" + old.deletingLastPathComponent().lastPathComponent)
         // cswap can be set up to share conversations between accounts. Then it's already there.
         if folder.resolvingSymlinksInPath() != old.deletingLastPathComponent().resolvingSymlinksInPath() {
@@ -58,14 +66,19 @@ enum AgentMove {
             }
         }
 
-        let args = start + ["--bg", "--resume", session] + settings(job.respawnFlags ?? []) + ["--name", agent.title]
-        let said = try run(args, in: cwd)
+        return Plan(command: start + ["--resume", session] + settings(job.respawnFlags ?? []) + ["--name", agent.title], cwd: cwd, home: home,
+                    before: Set(try Store.list(in: home).map(\.key)))
+    }
+
+    /// Starts it in the background. Returns the id of the agent on its new account.
+    static func start(_ plan: Plan) throws -> String {
+        let said = try run(plan.command + ["--bg"], in: plan.cwd)
         guard let range = said.range(of: #"backgrounded\W+[0-9a-f]{8}"#, options: .regularExpression) else {
             throw said.contains("not trusted") ? Problem.notTrusted : Problem.other(String(said.suffix(400)))
         }
         let id = String(said[range].suffix(8))
         for _ in 0..<12 {
-            if try Store.list(in: home).contains(where: { $0.key == id && $0.pid != nil }) { return (id, home) }
+            if try Store.list(in: plan.home).contains(where: { $0.key == id && $0.pid != nil }) { return id }
             usleep(500_000)
         }
         throw Problem.other("It started there but isn't in Claude's list. The original is still here.")
@@ -156,10 +169,30 @@ extension MainController {
         store.moving.insert(id)
         let pinned = store.pins.contains(id), wasOpen = store.selection == .agent(id)
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try AgentMove.start(agent, on: account) }
+            var plan: AgentMove.Plan?
+            let result = Result { () -> String in
+                let p = try AgentMove.prepare(agent, on: account)
+                plan = p
+                return try AgentMove.start(p)
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if case .failure(AgentMove.Problem.notTrusted) = result, let plan {
+                    self.askForTrust(agent, account, plan) { self.finishMove(agent, $0, plan.home, pinned: pinned, wasOpen: true) }
+                } else {
+                    self.finishMove(agent, result, plan?.home, pinned: pinned, wasOpen: wasOpen)
+                }
+            }
+        }
+    }
+
+    /// Once it runs on its new account, takes the original away.
+    private func finishMove(_ agent: Agent, _ result: Result<String, Error>, _ home: URL?, pinned: Bool, wasOpen: Bool) {
+        let id = agent.key
+        DispatchQueue.global(qos: .userInitiated).async {
             var left: Error?
             if case .success(let new) = result {
-                if pinned { ClaudePins.queue.sync { ClaudePins.set([new.id], pinned: true, in: new.home) } }
+                if pinned { ClaudePins.queue.sync { ClaudePins.set([new], pinned: true, in: home) } }
                 // Its conversation stays on this Mac. Only the entry in the list goes.
                 do {
                     if agent.pid != nil { try Store.run(["stop", id], extra: agent.environment) }
@@ -174,11 +207,10 @@ extension MainController {
                 case .success(let new):
                     // Stopping the original has already closed it here, which leads to agent view.
                     let reopen = wasOpen && [.agent(id), .home].contains(self.store.selection)
-                    if left == nil || new.id == id { self.close(.agent(id)) }
-                    self.store.moved(id, to: new.id, in: new.home, keepOld: left != nil) { if reopen { self.open(.agent(new.id)) } }
+                    if left == nil || new == id { self.close(.agent(id)) }
+                    self.store.moved(id, to: new, in: home, keepOld: left != nil) { if reopen { self.open(.agent(new)) } }
                     if let left { self.explain("“\(agent.title)” was moved, but the original is still in the list", left.localizedDescription) }
-                case .failure(AgentMove.Problem.notTrusted):
-                    self.askForTrust(agent, account)
+                case .failure(is CancellationError): break
                 case .failure(let e):
                     self.explain("“\(agent.title)” wasn't moved", e.localizedDescription + "\n\nNothing has changed.")
                 }
@@ -194,15 +226,54 @@ extension MainController {
         alert.beginSheetModal(for: window)
     }
 
-    private func askForTrust(_ agent: Agent, _ account: Account?) {
-        guard let window, let cwd = agent.cwd else { return }
-        let alert = NSAlert()
-        alert.messageText = "Approve \(agent.folder) on \(account?.name ?? "your main account") first"
-        alert.informativeText = "Claude asks once for every folder on each account. Open Claude there, choose “Yes, I trust this folder”, close it, then move the agent again.\n\nNothing has changed yet."
-        alert.addButton(withTitle: "Open Claude There")
+    /// Claude only asks this on screen, and for the home folder it asks every time. So open the conversation there,
+    /// let the user answer, and then send it to the background.
+    private func askForTrust(_ agent: Agent, _ account: Account?, _ plan: AgentMove.Plan, then: @escaping (Result<String, Error>) -> Void) {
+        guard let window else { return then(.failure(CancellationError())) }
+        let alert = NSAlert(), name = account?.name ?? "your main account"
+        let folder = plan.cwd == NSHomeDirectory() ? "your home folder" : agent.folder
+        alert.messageText = "Approve \(folder) on \(name)"
+        alert.informativeText = "Claude asks before it works in a folder on another account. This opens “\(agent.title)” there, with its history. Choose “Yes, I trust this folder” and the move finishes by itself.\n\nUntil then the original keeps running."
+        alert.addButton(withTitle: "Continue")
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: window) { [weak self] r in
-            if r == .alertFirstButtonReturn { self?.addLocal(cwd, claude: true, account: account) }
+            guard let self, r == .alertFirstButtonReturn else { return then(.failure(CancellationError())) }
+            let pane = self.addSession(agent.title, plan.command, in: plan.cwd, account: account)
+            var sent = false, ready = 0, waited = 0, done = false
+            func background(_ term: LocalProcessTerminalView) {
+                term.send(txt: "/bg")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { term.send(txt: "\r") }
+            }
+            Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] timer in
+                guard let self else { return timer.invalidate() }
+                if !sent, let term = self.terminals[pane] {
+                    // Still being answered, or still loading. An empty prompt twice in a row means it's ready.
+                    if case .ready = Prompt.read(term) { ready += 1 } else { ready = 0 }
+                    guard ready >= 2 else { return }
+                    sent = true
+                    background(term)
+                    return
+                }
+                // Either it's on its way to the background, or the terminal was closed.
+                waited += 1
+                // Claude can be slow to take it. Never type over something the user has started.
+                if [14, 26].contains(waited), let term = self.terminals[pane], case .ready = Prompt.read(term) { background(term) }
+                if waited > (sent ? 40 : 6) {
+                    timer.invalidate()
+                    if !done { done = true; then(.failure(AgentMove.Problem.notTrusted)) }
+                }
+                guard waited % 2 == 0 else { return }
+                DispatchQueue.global().async {
+                    let new = (try? Store.list(in: plan.home))?.first { $0.pid != nil && $0.name == agent.title && !plan.before.contains($0.key) }
+                    DispatchQueue.main.async {
+                        guard let new, !done else { return }
+                        done = true
+                        timer.invalidate()
+                        if self.terminals[pane] != nil { self.close(pane) }
+                        then(.success(new.key))
+                    }
+                }
+            }
         }
     }
 }

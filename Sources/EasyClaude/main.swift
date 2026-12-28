@@ -497,6 +497,15 @@ final class MainController: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         show(.local(s.id))
     }
 
+    /// A terminal running one particular Claude session.
+    func addSession(_ title: String, _ command: [String], in cwd: String, account: Account?) -> Pane {
+        let s = LocalSession(id: UUID(), title: title, cwd: cwd, isClaude: true, account: account?.name)
+        store.locals.append(s)
+        launch(.local(s.id), "shift 2; \"$@\"", extra: command, cwd: cwd)
+        show(.local(s.id))
+        return .local(s.id)
+    }
+
     /// Runs one program for an extension. The pane closes when it finishes, and stays open if it fails.
     private func runInTerminal(_ title: String, _ command: [String]) {
         let s = LocalSession(id: UUID(), title: title, cwd: NSHomeDirectory(), isClaude: false)
