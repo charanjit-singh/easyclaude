@@ -40,7 +40,7 @@ struct Sidebar: View {
                     }
                     let agents = store.archivedAgents, locals = store.archivedLocals
                     if agents.count + locals.count > 0 {
-                        header("Archived", agents.count + locals.count, waiting: agents.contains { $0.group == .needsYou })
+                        header("Archived", agents.count + locals.count)
                         ForEach(agents.filter { isShown(.agent($0.key), in: "Archived") }, id: \.key) { agent($0) }
                         ForEach(locals.filter { isShown(.local($0.id), in: "Archived") }, id: \.id) { terminal($0) }
                     }
@@ -71,8 +71,8 @@ struct Sidebar: View {
         return "⌘\(i + 1)"
     }
 
-    private func header(_ title: String, _ count: Int, waiting: Bool = false) -> some View {
-        GroupHeader(title: title, count: count, waiting: waiting, collapsed: store.collapsed.contains(title)) {
+    private func header(_ title: String, _ count: Int) -> some View {
+        GroupHeader(title: title, count: count, collapsed: store.collapsed.contains(title)) {
             withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { store.toggleCollapsed(title) }
         }
     }
@@ -200,8 +200,6 @@ private struct NameField: View {
 private struct GroupHeader: View {
     let title: String
     let count: Int
-    /// Something in it needs you, which you can't see while it's closed.
-    let waiting: Bool
     let collapsed: Bool
     let toggle: () -> Void
     @State private var hover = false
@@ -216,7 +214,6 @@ private struct GroupHeader: View {
                     .rotationEffect(.degrees(collapsed ? 0 : 90))
                     .opacity(hover || collapsed ? 1 : 0)
                 Spacer()
-                if collapsed, waiting { Circle().fill(Color(nsColor: Agent.Group.needsYou.color)).frame(width: 5, height: 5) }
                 if collapsed { Text("\(count)").monospacedDigit() }
             }
             .font(themes.current.font(11, .medium))
@@ -229,7 +226,7 @@ private struct GroupHeader: View {
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
-        .accessibilityLabel("\(title), \(count)" + (waiting ? ", needs you" : ""))
+        .accessibilityLabel("\(title), \(count)")
         .accessibilityHint(collapsed ? "Expands the group" : "Collapses the group")
     }
 }
