@@ -102,7 +102,7 @@ timer. Each is an [extension](docs/EXTENSIONS.md), a script that prints what to 
 
 ![EasyClaude in six themes: Windows 95, Windows XP, Synthwave, Hacker, Cosy Night and Bubblegum](assets/themes.png)
 
-Ten themes come with the app, from Liquid Glass to Windows 95 with its grey bevels and chunky progress bars. **View > Theme > Use a Picture…** turns any photo into a theme, and a theme is just a small file, so you can [make your own](docs/THEMES.md).
+Ten themes come with the app, from Liquid Glass to Windows 95 with its grey bevels and chunky progress bars. **View > Theme > Use a Picture…** turns any photo into a theme, and a theme is just a small file, so you can [make your own](docs/THEMES.md). Yours can even move: add a short looping film and turn on **View > Theme > Allow Motion**. It's off by default, and rests in other apps, on battery and with Reduce Motion.
 
 ## Reply with a flick
 
@@ -140,13 +140,14 @@ cheers when an agent finishes. Touch the bar to get your buttons back, or turn i
 | **Agents that outlive the window** | Close a pane or quit the app and background agents keep running |
 | **Claude updates** | When a new Claude is out, **Update Claude** appears at the top right. A session still on the old version then shows **Restart to update**. Sleeping agents stay asleep |
 | **An account per session** | With several accounts in cswap, <kbd>⌘</kbd> <kbd>N</kbd> asks which one to use, or picks the one with most left. All agents stay in one list, and right-clicking one moves it to another account and back. Needs cswap 1.8 or later, connected in the Accounts panel |
-| **Terminals that stay** | Open a shell or a new Claude in any folder, name it, and keep it running after you quit |
+| **New Claude** | Starts as a real background agent in the folder you pick. If the folder is new to Claude, it asks whether you trust it first |
+| **Terminals that stay** | Open a shell in any folder, name it, and keep it running after you quit |
 | **Usage at a glance** | Your 5-hour and weekly limits, in the sidebar and on the Touch Bar |
 | **Rename** | Click the pencil beside an agent or a terminal. For agents, it renames the real Claude session |
 | **Several accounts** | Add and switch Claude accounts with [cswap](https://pypi.org/project/claude-swap/), if you use it |
 | **Changes** | The files a session has changed, and what changed in each |
 | **Pomodoro** | 25 minutes of focus, then a 5 minute break |
-| **Extensions** | Draw your own panel with [a small script](docs/EXTENSIONS.md): lists, buttons, charts, diffs and more |
+| **Extensions** | Draw your own panel with [a small script](docs/EXTENSIONS.md): lists, buttons, charts, diffs and more. It can also show an alert, as a card or across the screen. There's a [water and stretch reminders example](docs/examples/reminders) to copy |
 | **Full-width Touch Bar** | Uses the whole strip, and dims when you're not using it |
 
 No Touch Bar? The sidebar, shortcuts and Dock badge work on any Mac.
@@ -180,7 +181,7 @@ where you trust the project, because Claude will then run commands and edit file
 
 ## How it works
 
-About 5600 lines of Swift and a small C helper, with [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) as the terminal.
+About 6200 lines of Swift and a small C helper, with [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) as the terminal.
 
 - The sidebar reads `claude agents --json` every few seconds.
 - Terminals run in a small helper, so they can carry on after you quit. They end when you restart the Mac.
